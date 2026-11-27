@@ -1,0 +1,14 @@
+{
+  "name": "syncspace-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser test of the whole app: real Chrome, the real server, a throwaway MongoDB",
+  "scripts": {
+    "test": "node run.js"
+  },
+  "dependencies": {
+    "mongodb": "^7.5.0",
+    "mongodb-memory-server": "^11.4.0",
+    "playwright-core": "^1.65.1"
+  }
+}

@@ -3,6 +3,7 @@ import { fabric } from 'fabric'
 import socket from '../socket'
 import useRoomStore from '../store/useRoomStore'
 import { randomId } from '../utils/username'
+import Icon from './Icon'
 import {
   BOARD_WIDTH, BOARD_HEIGHT, DEFAULT_VIEW,
   clampView, zoomAt, panBy, viewScale, toViewportTransform,
@@ -11,7 +12,7 @@ import {
 const COLORS = ['#f5c842', '#f06292', '#5ecfa0', '#5ba4f5', '#b57cf6', '#f5845a', '#f0ede8']
 const BRUSH_SIZES = [2, 5, 10, 20]
 const BOARD_BG = '#1c1c1f'
-const OUTSIDE_BG = '#111113'
+const OUTSIDE_BG = '#0b0a11'
 const ZOOM_STEP = 1.25
 const MAX_BATCH = 500   // objects per restore/remove message (server limit)
 const MAX_UNDO = 100
@@ -664,69 +665,67 @@ export default function Canvas({ roomId }) {
     link.click()
   }
 
-  const iconBtn = (active) => ({
-    width: '32px',
-    height: '32px',
-    borderRadius: '8px',
-    border: 'none',
-    cursor: 'pointer',
-    flexShrink: 0,
-    color: '#f0ede8',
-    background: active ? 'rgba(245,200,66,0.18)' : 'transparent',
-    outline: active ? '1px solid rgba(245,200,66,0.45)' : 'none'
-  })
+  const btnBase = 'w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 transition-all disabled:opacity-35 disabled:cursor-not-allowed'
+  const btnIdle = 'text-zinc-300 hover:text-white hover:bg-white/[0.08] enabled:active:scale-90'
 
   function toolBtn(t, icon, label) {
     const active = tool === t && !readOnly
     return (
-      <button onClick={() => setTool(t)} disabled={readOnly} title={label} aria-label={label} aria-pressed={active} style={{ ...iconBtn(active), opacity: readOnly ? 0.4 : 1 }}>
-        {icon}
+      <button
+        onClick={() => setTool(t)}
+        disabled={readOnly}
+        title={label}
+        aria-label={label}
+        aria-pressed={active}
+        className={`${btnBase} ${active
+          ? 'bg-sun text-ink-950 shadow-[0_6px_20px_-6px_rgba(255,208,52,0.85)] scale-105'
+          : btnIdle}`}
+      >
+        <Icon name={icon} className="w-[18px] h-[18px]" />
       </button>
     )
   }
 
-  const divider = <div style={{ width: '1px', height: '20px', background: 'rgba(255,255,255,0.1)', flexShrink: 0 }} />
+  const divider = <div className="w-px h-6 bg-white/10 flex-shrink-0 mx-0.5" aria-hidden="true" />
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', background: OUTSIDE_BG, overflow: 'hidden' }}>
+    <div className="relative w-full h-full overflow-hidden" style={{ background: OUTSIDE_BG }}>
 
-      {/* Toolbar layout container */}
-      <div style={{ position: 'absolute', top: '12px', left: '50%', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 10px', borderRadius: '14px', background: 'rgba(14,14,15,0.92)', border: '1px solid rgba(255,255,255,0.08)', backdropFilter: 'blur(12px)', zIndex: 20, maxWidth: '90%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-        {toolBtn('draw', '✏️', 'Draw')}
-        {toolBtn('note', '🗒️', 'Sticky note: click the board to add one')}
-        {toolBtn('erase', '🧽', 'Eraser: drag over strokes and notes to remove them')}
-        {toolBtn('select', '↖', 'Select: move, resize or rotate; double-click a note to edit')}
+      {/* Toolbar */}
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] flex items-center gap-1 p-1.5 rounded-2xl glass ring-brand overflow-x-auto animate-fade-up [-webkit-overflow-scrolling:touch]">
+        {toolBtn('draw', 'pencil', 'Draw')}
+        {toolBtn('note', 'note', 'Sticky note: click the board to add one')}
+        {toolBtn('erase', 'eraser', 'Eraser: drag over strokes and notes to remove them')}
+        {toolBtn('select', 'cursor', 'Select: move, resize or rotate; double-click a note to edit')}
         {readOnly && (
-          <span role="status" style={{ fontSize: '11px', color: '#f5c842', whiteSpace: 'nowrap', padding: '0 4px', flexShrink: 0 }}>
-            🔒 Locked by the owner
+          <span role="status" className="inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 mx-1 rounded-lg bg-sun/10 text-sun text-[11px] font-bold flex-shrink-0">
+            <Icon name="lock" className="w-3.5 h-3.5" /> Locked by the owner
           </span>
         )}
         {tool === 'select' && hasSelection && !readOnly && (
-          <button onClick={deleteSelected} title="Delete selected" aria-label="Delete selected" style={{ ...iconBtn(false), background: 'rgba(245,132,90,0.15)' }}>
-            🗑
+          <button onClick={deleteSelected} title="Delete selected" aria-label="Delete selected" className={`${btnBase} text-coral bg-coral/10 hover:bg-coral/20 animate-pop-in`}>
+            <Icon name="trash" className="w-[18px] h-[18px]" />
           </button>
         )}
 
         {divider}
 
-        {COLORS.map((c) => (
-          <button
-            key={c}
-            onClick={() => pickColor(c)}
-            aria-label={`Colour ${c}`}
-            style={{
-              width: '18px',
-              height: '18px',
-              borderRadius: '50%',
-              border: 'none',
-              background: c,
-              cursor: 'pointer',
-              flexShrink: 0,
-              outline: color === c ? `2px solid ${c}` : '2px solid transparent',
-              outlineOffset: '2px'
-            }}
-          />
-        ))}
+        <div className="flex items-center gap-1.5 px-1">
+          {COLORS.map((c) => (
+            <button
+              key={c}
+              onClick={() => pickColor(c)}
+              aria-label={`Colour ${c}`}
+              aria-pressed={color === c}
+              className="w-[22px] h-[22px] rounded-full flex-shrink-0 transition-transform hover:scale-115"
+              style={{
+                background: `radial-gradient(circle at 30% 30%, rgba(255,255,255,0.45), transparent 60%), ${c}`,
+                boxShadow: color === c ? `0 0 0 2px #13111d, 0 0 0 4px ${c}, 0 0 14px ${c}` : 'inset 0 0 0 1px rgba(0,0,0,0.25)',
+                transform: color === c ? 'scale(1.1)' : undefined,
+              }}
+            />
+          ))}
+        </div>
 
         {divider}
 
@@ -735,48 +734,58 @@ export default function Canvas({ roomId }) {
             key={size}
             onClick={() => setBrushSize(size)}
             aria-label={`Brush size ${size}`}
-            style={{
-              width: '28px',
-              height: '28px',
-              border: 'none',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              flexShrink: 0,
-              background: brushSize === size ? 'rgba(255,255,255,0.1)' : 'transparent'
-            }}
+            aria-pressed={brushSize === size}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${brushSize === size ? 'bg-white/[0.12]' : 'hover:bg-white/[0.06]'}`}
           >
-            <div style={{ width: `${size}px`, height: `${size}px`, borderRadius: '50%', margin: 'auto', background: color }} />
+            <span className="rounded-full" style={{ width: `${Math.min(size, 18)}px`, height: `${Math.min(size, 18)}px`, background: color }} />
           </button>
         ))}
 
         {divider}
 
-        <button onClick={undo} disabled={readOnly || !undoState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo" style={{ ...iconBtn(false), opacity: readOnly || !undoState.canUndo ? 0.35 : 1 }}>↶</button>
-        <button onClick={redo} disabled={readOnly || !undoState.canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo" style={{ ...iconBtn(false), opacity: readOnly || !undoState.canRedo ? 0.35 : 1 }}>↷</button>
+        <button onClick={undo} disabled={readOnly || !undoState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo" className={`${btnBase} ${btnIdle}`}>
+          <Icon name="undo" className="w-[18px] h-[18px]" />
+        </button>
+        <button onClick={redo} disabled={readOnly || !undoState.canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo" className={`${btnBase} ${btnIdle}`}>
+          <Icon name="redo" className="w-[18px] h-[18px]" />
+        </button>
 
         {divider}
 
-        <button onClick={() => zoomBy(1 / ZOOM_STEP)} title="Zoom out" aria-label="Zoom out" style={iconBtn(false)}>−</button>
-        <button onClick={() => zoomBy(ZOOM_STEP)} title="Zoom in (or pinch / ctrl+scroll)" aria-label="Zoom in" style={iconBtn(false)}>+</button>
+        <button onClick={() => zoomBy(1 / ZOOM_STEP)} title="Zoom out" aria-label="Zoom out" className={`${btnBase} ${btnIdle}`}>
+          <Icon name="zoomOut" className="w-[18px] h-[18px]" />
+        </button>
+        <button onClick={() => zoomBy(ZOOM_STEP)} title="Zoom in (or pinch / ctrl+scroll)" aria-label="Zoom in" className={`${btnBase} ${btnIdle}`}>
+          <Icon name="zoomIn" className="w-[18px] h-[18px]" />
+        </button>
         {view.zoom > 1 && (
-          <button onClick={() => applyView(DEFAULT_VIEW)} title="Fit the whole board" aria-label="Fit the whole board" style={{ ...iconBtn(false), width: 'auto', padding: '0 8px', fontSize: '11px' }}>
-            Fit
+          <button onClick={() => applyView(DEFAULT_VIEW)} title="Fit the whole board" aria-label="Fit the whole board" className={`${btnBase} ${btnIdle} animate-pop-in`}>
+            <Icon name="fit" className="w-[18px] h-[18px]" />
           </button>
         )}
 
         {divider}
 
-        <button onClick={clearCanvas} disabled={readOnly} style={{ opacity: readOnly ? 0.4 : 1,  padding: '4px 10px', borderRadius: '6px', border: '1px solid rgba(245,132,90,0.3)', background: 'rgba(245,132,90,0.1)', color: '#f5845a', cursor: 'pointer', flexShrink: 0 }}>
+        <button
+          onClick={clearCanvas}
+          disabled={readOnly}
+          className="h-9 px-3 rounded-xl flex items-center gap-1.5 flex-shrink-0 text-xs font-bold text-coral bg-coral/10 border border-coral/25 hover:bg-coral/20 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+        >
+          <Icon name="trash" className="w-3.5 h-3.5" />
           Clear
         </button>
 
-        <button onClick={downloadCanvas} style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: 'transparent', color: 'rgba(240,237,232,0.7)', cursor: 'pointer', flexShrink: 0 }}>
+        <button
+          onClick={downloadCanvas}
+          className="h-9 px-3 rounded-xl flex items-center gap-1.5 flex-shrink-0 text-xs font-bold text-zinc-200 border border-white/10 hover:bg-white/[0.08] hover:text-white transition-colors"
+        >
+          <Icon name="download" className="w-3.5 h-3.5" />
           Export
         </button>
       </div>
 
       {notice && (
-        <div style={{ position: 'absolute', bottom: '12px', left: '50%', transform: 'translateX(-50%)', zIndex: 20, padding: '6px 12px', borderRadius: '8px', background: 'rgba(245,132,90,0.15)', border: '1px solid rgba(245,132,90,0.3)', color: '#f5845a', fontSize: '12px', whiteSpace: 'nowrap' }}>
+        <div role="status" className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl glass text-coral text-xs font-semibold whitespace-nowrap animate-pop-in">
           {notice}
         </div>
       )}
@@ -788,21 +797,25 @@ export default function Canvas({ roomId }) {
           <canvas ref={canvasRef} />
         </div>
 
-        {/* Render Realtime User Cursors */}
+        {/* Other people's cursors */}
         <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 15 }}>
           {Object.entries(cursors).map(([id, cursor]) => (
             <div
               key={id}
+              className="absolute left-0 top-0 transition-transform duration-75 ease-linear"
               style={{
-                position: 'absolute',
-                left: 0,
-                top: 0,
                 transform: `translate3d(${cursor.x * view.scale + view.x}px, ${cursor.y * view.scale + view.y}px, 0)`,
                 willChange: 'transform'
               }}
             >
-              <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: cursor.color || '#fff', border: '2px solid white' }} />
-              <div style={{ marginTop: '4px', background: cursor.color || '#fff', color: '#000', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', whiteSpace: 'nowrap' }}>
+              {/* The arrow's tip sits exactly on the cursor position */}
+              <svg width="18" height="18" viewBox="0 0 18 18" className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.6)]" aria-hidden="true">
+                <path d="M1 1l6.2 15.2 2.3-6.6 6.6-2.3z" fill={cursor.color || '#fff'} stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" />
+              </svg>
+              <div
+                className="ml-3 -mt-0.5 px-2 py-0.5 rounded-full rounded-tl-sm text-[10px] font-extrabold text-ink-950 whitespace-nowrap shadow-lg"
+                style={{ background: cursor.color || '#fff' }}
+              >
                 {cursor.username}
               </div>
             </div>

@@ -3,6 +3,8 @@ import ReactPlayer from 'react-player'
 import socket from '../socket'
 import useRoomStore from '../store/useRoomStore'
 import { displayName } from '../utils/videoName'
+import Icon from './Icon'
+import { Aurora } from './Brand'
 
 const DRIFT_THRESHOLD = 1.5   // seconds
 const SYNC_INTERVAL   = 5000  // ms
@@ -267,20 +269,13 @@ export default function WatchTogether({ roomId }) {
     if (!amController) socket.emit('video:requestState', { roomId })
   }
 
-  const S = {
-    root: { display: 'flex', flexDirection: isMobile ? 'column' : 'row', width: '100%', height: '100%', background: '#09090b' },
-    playerWrapper: { flex: isMobile ? 'none' : '1', height: isMobile ? '56.25vw' : '100%', width: isMobile ? '100%' : 'auto', minHeight: isMobile ? 'auto' : '100%', position: 'relative', background: '#000' },
-    sidebar: { flex: 1, width: isMobile ? '100%' : '280px', flexShrink: 0, borderLeft: isMobile ? 'none' : '1px solid rgba(255,255,255,0.07)', borderTop: isMobile ? '1px solid rgba(255,255,255,0.07)' : 'none', display: 'flex', flexDirection: 'column', background: '#121215', minHeight: 0, overflow: 'hidden' },
-    empty: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px', color: '#71717a' },
-    badge: { position: 'absolute', top: '8px', left: '8px', padding: '2px 8px', borderRadius: '99px', fontSize: '10px', fontWeight: 700, zIndex: 10 },
-    fsBtn: { position: 'absolute', top: '8px', right: '8px', background: 'rgba(0, 0, 0, 0.75)', border: '1px solid rgba(255, 255, 255, 0.15)', color: '#fff', padding: '5px 9px', borderRadius: '6px', fontSize: '10px', fontWeight: 700, cursor: 'pointer', zIndex: 10, backdropFilter: 'blur(4px)' },
-    unmuteOverlay: { position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 20, backdropFilter: 'blur(4px)' },
-    unmuteBtn: { background: '#FFD034', color: '#09090b', padding: '12px 24px', borderRadius: '8px', fontWeight: 900, fontSize: '13px', border: 'none', cursor: 'pointer', boxShadow: '0 8px 24px rgba(0,0,0,0.5)' }
-  }
-
   return (
-    <div style={S.root}>
-      <div ref={playerContainerRef} style={S.playerWrapper}>
+    <div className={`flex w-full h-full bg-ink-950 ${isMobile ? 'flex-col' : 'flex-row'}`}>
+      <div
+        ref={playerContainerRef}
+        className="relative bg-black"
+        style={isMobile ? { width: '100%', height: '56.25vw', flex: 'none' } : { flex: 1, height: '100%' }}
+      >
         {url ? (
           <ReactPlayer
             ref={playerRef}
@@ -301,95 +296,118 @@ export default function WatchTogether({ roomId }) {
             config={{ youtube: { rel: 0 } }}
           />
         ) : (
-          <div style={S.empty}>
-            <div style={{ fontSize: '1.5rem' }}>▶</div>
-            <p style={{ color: '#f4f4f5', fontSize: '13px', fontWeight: 700 }}>No media running</p>
-            <p style={{ fontSize: '11px', opacity: 0.6 }}>
-              {amController ? 'Paste a link below' : 'Waiting for host...'}
+          <div className="absolute inset-0 overflow-hidden flex flex-col items-center justify-center gap-3 text-center px-6 bg-ink-950">
+            <Aurora intensity={0.7} />
+            <div className="relative w-20 h-20 rounded-full glass ring-brand flex items-center justify-center animate-float">
+              <span className="absolute inset-2 rounded-full bg-brand opacity-90 blur-[1px]" aria-hidden="true" />
+              <Icon name="play" className="relative w-7 h-7 text-ink-950 fill-ink-950 translate-x-0.5" />
+            </div>
+            <p className="relative font-display text-xl font-extrabold text-white mt-2">Nothing playing yet</p>
+            <p className="relative text-sm text-zinc-400 max-w-xs">
+              {amController
+                ? 'Paste a YouTube, Vimeo or video link in the queue and everyone watches in sync.'
+                : 'Waiting for the host to pick something…'}
             </p>
           </div>
         )}
 
-        <div style={{
-          ...S.badge,
-          background: amController ? 'rgba(255, 208, 52, 0.15)' : 'rgba(59, 130, 246, 0.15)',
-          color: amController ? '#FFD034' : '#60a5fa',
-          border: amController ? '1px solid rgba(255, 208, 52, 0.25)' : '1px solid rgba(59, 130, 246, 0.25)',
-        }}>
-          {amController ? '⚡ HOST' : '👁 VIEWER'}
+        <div className={`absolute top-3 left-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-[0.12em] backdrop-blur-md border ${
+          amController
+            ? 'bg-sun/15 text-sun border-sun/30 shadow-[0_0_20px_-4px_rgba(255,208,52,0.5)]'
+            : 'bg-white/10 text-zinc-200 border-white/15'
+        }`}>
+          <Icon name={amController ? 'zap' : 'eye'} className="w-3 h-3" strokeWidth={2.5} />
+          {amController ? 'Host' : 'Viewer'}
         </div>
 
         {url && (
-          <button onClick={toggleFullscreen} style={S.fsBtn} aria-label="Toggle fullscreen">
-            <span aria-hidden="true">⛶</span> Fullscreen
+          <button
+            onClick={toggleFullscreen}
+            aria-label="Toggle fullscreen"
+            className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-white text-[11px] font-bold backdrop-blur-md hover:bg-black/80 transition-colors"
+          >
+            <Icon name="maximize" className="w-3.5 h-3.5" /> Fullscreen
           </button>
         )}
 
         {url && status === 'loading' && (
-          <div style={{ ...S.empty, pointerEvents: 'none', zIndex: 5 }}>
-            <p style={{ fontSize: '11px' }}>Loading…</p>
+          <div className="absolute inset-0 z-[5] pointer-events-none flex items-center justify-center">
+            <span className="flex items-center gap-2 px-3 py-1.5 rounded-full glass text-xs text-zinc-300">
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-white/20 border-t-sun animate-spin" aria-hidden="true" />
+              Loading…
+            </span>
           </div>
         )}
 
         {url && status === 'error' && (
-          <div style={{ ...S.empty, background: 'rgba(0,0,0,0.85)', zIndex: 15 }}>
-            <p style={{ color: '#f4f4f5', fontSize: '13px', fontWeight: 700 }}>Couldn't load this video</p>
-            <p style={{ fontSize: '11px', opacity: 0.6 }}>
+          <div className="absolute inset-0 z-[15] bg-black/85 flex flex-col items-center justify-center gap-1.5 text-center px-6">
+            <p className="font-display text-lg font-bold text-white">Couldn’t load this video</p>
+            <p className="text-xs text-zinc-400">
               {amController ? 'Pick another one from the queue' : 'Waiting for the host to pick another'}
             </p>
           </div>
         )}
 
         {url && muted && (
-          <div style={S.unmuteOverlay}>
-            <button onClick={handleUnmuteInteraction} style={S.unmuteBtn}>
-              ▶ Click to Start & Sync Media
+          <div className="absolute inset-0 z-20 bg-black/70 backdrop-blur-sm flex items-center justify-center">
+            <button
+              onClick={handleUnmuteInteraction}
+              className="group relative overflow-hidden inline-flex items-center gap-2.5 pl-2 pr-6 py-2 rounded-full bg-sun text-ink-950 font-extrabold text-sm shadow-[0_16px_50px_-10px_rgba(255,208,52,0.7)] hover:bg-sun-soft hover:scale-105 active:scale-100 transition-all"
+            >
+              <span className="w-9 h-9 rounded-full bg-ink-950 text-sun flex items-center justify-center">
+                <Icon name="volume" className="w-4 h-4" />
+              </span>
+              Click to start &amp; sync
+              <span className="absolute inset-y-0 left-0 w-1/3 bg-white/40 animate-sheen pointer-events-none" aria-hidden="true" />
             </button>
           </div>
         )}
       </div>
 
-      <div style={S.sidebar}>
-        <div style={{ padding: '10px 12px', borderBottom: '1px solid rgba(255,255,255,0.06)', flexShrink: 0 }}>
-          <p style={{ fontSize: '10px', color: '#a1a1aa', marginBottom: '6px', fontWeight: 700, textTransform: 'uppercase' }}>
-            {amController ? 'Add video to list' : 'Playback Queue'}
-          </p>
-          <div style={{ display: 'flex', gap: '6px' }}>
+      <div
+        className={`flex flex-col min-h-0 overflow-hidden bg-ink-900 ${isMobile ? 'flex-1 w-full border-t' : 'w-80 flex-shrink-0 border-l'} border-white/[0.06]`}
+      >
+        <div className="p-3.5 border-b border-white/[0.06] flex-shrink-0">
+          <div className="flex items-center justify-between mb-2.5">
+            <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400">
+              <Icon name="queue" className="w-3.5 h-3.5" />
+              {amController ? 'Add to the queue' : 'Up next'}
+            </p>
+            {queue.length > 0 && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-300">{queue.length}</span>
+            )}
+          </div>
+          <div className="flex gap-2">
             <input
               value={inputUrl}
               onChange={e => setInputUrl(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && submitUrl()}
-              placeholder={amController ? "Paste YouTube link..." : "Host controlling selection"}
+              placeholder={amController ? 'Paste a YouTube or video link…' : 'The host picks what plays'}
               aria-label="Video link to add to the queue"
               disabled={!amController}
-              style={{
-                flex: 1, background: '#18181b', border: '1px solid rgba(255,255,255,0.08)',
-                borderRadius: '6px', padding: '6px 10px', fontSize: '12px', color: '#f4f4f5',
-                outline: 'none', opacity: amController ? 1 : 0.4,
-              }}
+              className="flex-1 min-w-0 bg-ink-950/70 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-sun/60 focus:shadow-[0_0_0_3px_rgba(255,208,52,0.12)] disabled:opacity-40 transition"
             />
             {amController && (
               <button
                 onClick={submitUrl}
                 disabled={!inputUrl.trim()}
-                style={{
-                  padding: '6px 12px', borderRadius: '6px', border: 'none',
-                  background: inputUrl.trim() ? '#FFD034' : 'rgba(255, 208, 52, 0.15)',
-                  color: '#09090b', fontSize: '11px', fontWeight: 800, cursor: 'pointer'
-                }}
+                className="px-3.5 rounded-xl bg-sun text-ink-950 text-xs font-extrabold hover:bg-sun-soft disabled:bg-sun/15 disabled:text-sun/50 transition-colors"
               >
                 Add
               </button>
             )}
           </div>
-          {urlError && <p style={{ fontSize: '10px', color: '#f87171', marginTop: '6px' }}>{urlError}</p>}
+          {urlError && <p role="alert" className="text-[11px] text-red-300 mt-2">{urlError}</p>}
         </div>
 
-        <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px' }}>
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
           {queue.length === 0 ? (
-            <p style={{ fontSize: '11px', color: '#71717a', textAlign: 'center', marginTop: '12px' }}>
-              Queue is empty
-            </p>
+            <div className="mt-6 text-center px-4">
+              <div className="mx-auto mb-2 w-10 h-10 rounded-xl bg-white/[0.04] border border-dashed border-white/15 flex items-center justify-center text-zinc-500">
+                <Icon name="tv" className="w-4 h-4" />
+              </div>
+              <p className="text-xs text-zinc-500">The queue is empty</p>
+            </div>
           ) : (
             queue.map((item, i) => {
               const isActive = item.id === currentId
@@ -407,30 +425,34 @@ export default function WatchTogether({ roomId }) {
                       playFromQueue(item.id)
                     }
                   }}
-                  style={{
-                    padding: '6px 8px', borderRadius: '6px', marginBottom: '4px',
-                    background: isActive ? 'rgba(255, 208, 52, 0.06)' : '#18181b',
-                    border: `1px solid ${isActive ? 'rgba(255, 208, 52, 0.2)' : 'transparent'}`,
-                    cursor: amController ? 'pointer' : 'default',
-                    display: 'flex', alignItems: 'center', gap: '6px',
-                  }}
+                  className={`group flex items-center gap-2.5 p-2 rounded-xl border transition-all animate-pop-in ${
+                    isActive
+                      ? 'bg-sun/[0.08] border-sun/30 shadow-[0_0_24px_-10px_rgba(255,208,52,0.6)]'
+                      : `bg-white/[0.03] border-transparent ${amController ? 'hover:bg-white/[0.06] hover:border-white/10' : ''}`
+                  } ${amController ? 'cursor-pointer' : ''}`}
                 >
-                  <span style={{ fontSize: '10px', color: isActive ? '#FFD034' : '#71717a', flexShrink: 0 }}>
-                    {isActive ? '▶' : `${i + 1}`}
+                  <span className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 text-[11px] font-extrabold ${
+                    isActive ? 'bg-sun text-ink-950' : 'bg-white/[0.06] text-zinc-400'
+                  }`}>
+                    {isActive ? (
+                      <span className="flex items-end gap-[2px] h-3" aria-hidden="true">
+                        <span className="w-[3px] h-full bg-ink-950 rounded-full origin-bottom animate-eq" />
+                        <span className="w-[3px] h-full bg-ink-950 rounded-full origin-bottom animate-eq [animation-delay:-0.3s]" />
+                        <span className="w-[3px] h-full bg-ink-950 rounded-full origin-bottom animate-eq [animation-delay:-0.6s]" />
+                      </span>
+                    ) : i + 1}
+                    {isActive && <span className="sr-only">Now playing</span>}
                   </span>
-                  <span title={item.url} style={{
-                    fontSize: '11px', color: isActive ? '#f4f4f5' : '#a1a1aa',
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1
-                  }}>
+                  <span title={item.url} className={`flex-1 min-w-0 truncate text-xs ${isActive ? 'text-white font-bold' : 'text-zinc-300 font-medium'}`}>
                     {item.title || displayName(item.url)}
                   </span>
                   {amController && (
                     <button
                       onClick={e => { e.stopPropagation(); removeFromQueue(item.id) }}
                       aria-label="Remove from queue"
-                      style={{ background: 'none', border: 'none', color: '#71717a', cursor: 'pointer', fontSize: '12px', flexShrink: 0 }}
+                      className="w-6 h-6 rounded-md flex items-center justify-center flex-shrink-0 text-zinc-500 hover:text-white hover:bg-white/10 opacity-60 group-hover:opacity-100 focus:opacity-100 transition"
                     >
-                      ✕
+                      <Icon name="x" className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
@@ -439,9 +461,12 @@ export default function WatchTogether({ roomId }) {
           )}
         </div>
 
-        <div style={{ padding: '8px 12px', borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', gap: '6px', background: '#0e0e11', flexShrink: 0 }}>
-          <div style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#10b981' }} />
-          <span style={{ fontSize: '10px', color: '#71717a', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div className="px-3.5 py-2.5 border-t border-white/[0.06] flex items-center gap-2 bg-ink-950/60 flex-shrink-0">
+          <span className="relative flex w-2 h-2 flex-shrink-0" aria-hidden="true">
+            <span className="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-60" />
+            <span className="relative w-2 h-2 rounded-full bg-emerald-400" />
+          </span>
+          <span className="flex-1 min-w-0 truncate text-[11px] text-zinc-400">
             {amController ? 'You control playback' : `${hostName ?? 'The host'} controls playback`}
           </span>
           {amController && others.length > 0 && (
@@ -449,7 +474,7 @@ export default function WatchTogether({ roomId }) {
               value=""
               onChange={e => passControl(e.target.value)}
               aria-label="Pass control to"
-              style={{ background: '#18181b', color: '#a1a1aa', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '6px', fontSize: '10px', padding: '3px 4px', maxWidth: '130px', cursor: 'pointer' }}
+              className="max-w-[130px] bg-ink-800 text-zinc-300 border border-white/10 rounded-lg text-[11px] px-1.5 py-1 outline-none focus:border-sun/60"
             >
               <option value="" disabled>Pass control…</option>
               {others.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}

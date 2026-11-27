@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { motion, MotionConfig } from 'framer-motion'
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion'
 import axios from 'axios'
-import { saveRoomPassword, saveOwnerKey } from '../utils/username'
+import { saveRoomPassword, saveOwnerKey, ownerKeyFromHash } from '../utils/username'
 import { parseRoomCode } from '../utils/roomCode'
-
-const API_URL = import.meta.env.VITE_WS_SERVER_URL || 'http://localhost:3001'
+import { SERVER_URL as API_URL, waitForServer } from '../utils/serverStatus'
+import Icon from '../components/Icon'
+import Avatar from '../components/Avatar'
+import { Aurora, Logo } from '../components/Brand'
 
 const EXPIRY_OPTIONS = [
   { value: '1h',  label: '1 hour' },
@@ -14,13 +16,6 @@ const EXPIRY_OPTIONS = [
 ]
 const MIN_PASSWORD_LENGTH = 4 // matches the server
 
-// Positions are picked once per page load, outside render, so they stay put on re-render
-const PARTICLES = Array.from({ length: 20 }, () => ({
-  top: `${Math.random() * 100}%`,
-  left: `${Math.random() * 100}%`,
-  animationDelay: `${Math.random() * 5}s`,
-}))
-
 export default function HomePage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -28,7 +23,28 @@ export default function HomePage() {
   const [password, setPassword] = useState('')
   const [joinCode, setJoinCode] = useState('')
   const [joining, setJoining] = useState(false)
+  const [server, setServer] = useState('checking') // checking | waking | ready | down
+  const [wordIndex, setWordIndex] = useState(0)
   const navigate = useNavigate()
+
+  // Cycle the headline's verb (left still for people who prefer reduced motion)
+  useEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const timer = setInterval(() => setWordIndex(i => (i + 1) % WORDS.length), 2400)
+    return () => clearInterval(timer)
+  }, [])
+
+  // Wake the server as soon as the page opens (it sleeps when idle), and say so if it's slow
+  useEffect(() => {
+    const controller = new AbortController()
+    waitForServer({
+      signal: controller.signal,
+      onSlow: () => setServer(s => (s === 'checking' ? 'waking' : s)),
+    }).then(ok => {
+      if (!controller.signal.aborted) setServer(ok ? 'ready' : 'down')
+    })
+    return () => controller.abort()
+  }, [])
 
   // `tab` opens the new room on that tab (e.g. 'watch' or 'canvas')
   async function createRoom(tab) {
@@ -72,7 +88,9 @@ export default function HomePage() {
 
     try {
       await axios.get(`${API_URL}/api/rooms/${encodeURIComponent(code)}`)
-      navigate(`/room/${code}`) // private rooms ask for the password there
+      // Keep the key from a pasted owner link; the room page picks it up
+      const key = ownerKeyFromHash(joinCode.slice(joinCode.indexOf('#')))
+      navigate(`/room/${code}${key ? `#owner=${encodeURIComponent(key)}` : ''}`) // private rooms ask for the password there
     } catch (err) {
       setError(err.response?.status === 404
         ? 'No room with that code. It may have expired.'
@@ -85,347 +103,495 @@ export default function HomePage() {
   return (
     // Respects the visitor's "reduce motion" setting for every animation below
     <MotionConfig reducedMotion="user">
-    <div className="min-h-screen bg-[#050507] text-white overflow-x-hidden relative selection:bg-[#FFD034] selection:text-black antialiased w-full">
+    <div className="min-h-screen bg-ink-950 text-white overflow-x-hidden relative w-full">
+
+      {(server === 'waking' || server === 'down') && (
+        <div role="status" className="fixed top-20 left-1/2 -translate-x-1/2 z-[200] w-[calc(100%-2rem)] max-w-md flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-2xl glass border-amber-400/25! text-amber-100 text-xs sm:text-sm text-center animate-pop-in">
+          {server === 'waking' ? (
+            <>
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-amber-300/40 border-t-amber-300 animate-spin motion-reduce:animate-none flex-shrink-0" aria-hidden="true" />
+              <span>Waking up the server… The first visit after a quiet spell can take up to a minute.</span>
+            </>
+          ) : (
+            <span>The server isn’t responding. Try again in a few minutes.</span>
+          )}
+        </div>
+      )}
 
       {error && (
-        <div role="alert" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[200] w-[calc(100%-2rem)] max-w-md px-4 py-3 rounded-xl bg-red-950/90 border border-red-800/60 text-red-200 text-sm text-center backdrop-blur-xl shadow-xl">
+        <div role="alert" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[200] w-[calc(100%-2rem)] max-w-md px-4 py-3 rounded-2xl glass border-red-400/30! text-red-100 text-sm text-center animate-pop-in">
           {error}
         </div>
       )}
 
-      {/* NOISE */}
-      <div className="fixed inset-0 opacity-[0.03] pointer-events-none bg-[radial-gradient(circle,#fff_1px,transparent_1px)] bg-[size:22px_22px] z-[100]" />
-
-      {/* GRID */}
-      <div className="absolute inset-0 bg-[linear-gradient(to_right,#ffffff06_1px,transparent_1px),linear-gradient(to_bottom,#ffffff06_1px,transparent_1px)] bg-[size:42px_42px] pointer-events-none" />
-
-      {/* AMBIENT LIGHTS */}  
-      <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10">
-        <div className="absolute top-[-10%] left-[0%] w-[300px] sm:w-[700px] h-[300px] sm:h-[700px] bg-blue-500/10 rounded-full blur-[100px] sm:blur-[150px]" />
-        <div className="absolute top-[15%] right-[-10%] w-[300px] sm:w-[700px] h-[300px] sm:h-[700px] bg-purple-500/10 rounded-full blur-[100px] sm:blur-[160px]" />
-        <div className="absolute bottom-[-20%] left-[20%] w-[300px] sm:w-[600px] h-[300px] sm:h-[600px] bg-cyan-500/10 rounded-full blur-[100px] sm:blur-[160px]" />
-        <div className="absolute bottom-[5%] right-[15%] w-[250px] sm:w-[400px] h-[250px] sm:h-[400px] bg-pink-500/10 rounded-full blur-[90px] sm:blur-[120px]" />
-      </div>
-
-      {/* FLOATING PARTICLES — Reduced count on mobile for performance */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {PARTICLES.map((style, i) => (
-          <div
-            key={i}
-            className="absolute w-[2px] h-[2px] rounded-full bg-white/20 animate-pulse hidden sm:block"
-            style={style}
-          />
-        ))}
-      </div>
+      {/* BACKDROP: aurora + a grid that fades out towards the edges */}
+      <Aurora className="fixed!" />
+      <div
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-[1100px] pointer-events-none bg-[linear-gradient(to_right,#ffffff08_1px,transparent_1px),linear-gradient(to_bottom,#ffffff08_1px,transparent_1px)] bg-[size:48px_48px] [mask-image:radial-gradient(ellipse_70%_60%_at_50%_30%,#000_30%,transparent_100%)]"
+      />
 
       {/* NAVBAR */}
-      <nav className="sticky top-0 z-50 backdrop-blur-2xl bg-black/20 border-b border-white/10 w-full">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between">
-          <div className="flex items-center gap-3 group cursor-pointer">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-500 to-purple-500 shadow-[0_0_40px_rgba(99,102,241,0.45)] flex items-center justify-center font-black text-sm">
-              S
-            </div>
-            <span className="font-black text-xl sm:text-2xl tracking-tight bg-gradient-to-r from-white via-neutral-200 to-neutral-500 bg-clip-text text-transparent">
-              SyncSpace
+      <nav className="sticky top-0 z-50 w-full backdrop-blur-xl bg-ink-950/50 border-b border-white/[0.06]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 sm:h-18 flex items-center justify-between">
+          <Logo size="lg" />
+          <div className="flex items-center gap-3">
+            <span className="hidden md:inline-flex items-center gap-2 text-xs text-zinc-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+              Free · no sign-up
             </span>
+            <button
+              onClick={() => createRoom()}
+              disabled={loading}
+              className="px-4 py-2 rounded-xl text-sm font-bold text-white bg-white/[0.06] border border-white/10 hover:bg-white/[0.1] hover:border-white/20 disabled:opacity-50 transition-colors"
+            >
+              New room
+            </button>
           </div>
-
-          
         </div>
       </nav>
 
       {/* HERO */}
-      <header className="max-w-7xl mx-auto px-4 sm:px-6 pt-12 md:pt-24 lg:pt-32 pb-16 lg:pb-28 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center relative">
+      <header className="relative max-w-7xl mx-auto px-4 sm:px-6 pt-12 md:pt-20 lg:pt-24 pb-16 lg:pb-24 grid grid-cols-1 lg:grid-cols-12 gap-14 lg:gap-12 items-center">
         {/* LEFT */}
         <motion.div
           initial={{ opacity: 0, y: 25 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6 }}
-          className="lg:col-span-7 space-y-6 sm:space-y-10 text-center lg:text-left"
+          className="lg:col-span-6 xl:col-span-6 space-y-7 sm:space-y-8 text-center lg:text-left"
         >
-          <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-bold uppercase tracking-[0.2em] shadow-[0_0_30px_rgba(59,130,246,0.12)]">
-            <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse shadow-[0_0_12px_rgba(96,165,250,0.8)]"></span>
-            Beyond Messaging
+          <div className="inline-flex items-center gap-2 pl-1.5 pr-4 py-1.5 rounded-full glass text-xs font-semibold text-zinc-200">
+            <span className="px-2 py-0.5 rounded-full bg-brand text-ink-950 text-[10px] font-extrabold uppercase tracking-wider">Live</span>
+            Chat, draw and watch together, in real time
           </div>
 
-          <div className="space-y-4 sm:space-y-6">
-            <h1 className="text-4xl sm:text-6xl md:text-7xl lg:text-[6.5rem] font-black tracking-[-0.05em] leading-[1.0] lg:leading-[0.92] text-white">
-              Your shared
-              <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-400 drop-shadow-[0_0_50px_rgba(99,102,241,0.35)]">
-                digital room
+          <h1
+            aria-label="Your space to chat, sketch, watch and hang out together."
+            className="text-[2.9rem] leading-[0.95] sm:text-7xl lg:text-[5.4rem] xl:text-[6rem] font-extrabold tracking-[-0.04em] text-white"
+          >
+            <span aria-hidden="true">
+              Your space to
+              <span className="block h-[1.1em] -mb-[0.12em] overflow-hidden relative">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={WORDS[wordIndex]}
+                    initial={{ y: '100%', opacity: 0 }}
+                    animate={{ y: '0%', opacity: 1 }}
+                    exit={{ y: '-100%', opacity: 0 }}
+                    transition={{ duration: 0.45, ease: [0.2, 0.8, 0.2, 1] }}
+                    className="block text-brand animate-gradient-pan pb-[0.08em]"
+                  >
+                    {WORDS[wordIndex]}
+                  </motion.span>
+                </AnimatePresence>
               </span>
-            </h1>
-            <p className="text-neutral-400 text-base sm:text-lg md:text-xl max-w-2xl mx-auto lg:mx-0 leading-relaxed px-2 sm:px-0">
-              Chat, watch videos, brainstorm, and collaborate—all in one beautiful, real-time workspace built for modern hanging out.
-            </p>
-          </div>
+              together.
+            </span>
+          </h1>
 
-          {/* HERO ACTIONS */}
-          <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 pt-2 max-w-xl mx-auto lg:max-w-none">
-            <button
-              onClick={() => createRoom()}
-              disabled={loading}
-              className="group w-full sm:w-auto min-w-[240px] bg-[#FFD034] text-neutral-950 rounded-full p-1.5 pl-6 flex justify-between items-center hover:bg-[#ffe071] hover:-translate-y-1 transition-all duration-300 active:translate-y-1 shadow-[0_20px_60px_rgba(255,208,52,0.18)]"
-            >
-              <span className="font-black text-sm sm:text-base tracking-wide">
-                {loading ? 'Creating Room...' : 'Create Room'}
-              </span>
-              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-black rounded-full flex items-center justify-center group-hover:translate-x-1 transition-all duration-300 shadow-lg">
-                <svg className="w-4 h-4 sm:w-5 sm:h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 12h14M12 5l7 7-7 7"></path>
-                </svg>
-              </div>
-            </button>
+          <p className="text-zinc-400 text-base sm:text-lg md:text-xl max-w-xl mx-auto lg:mx-0 leading-relaxed">
+            One link, one room: chat with reactions, sketch on a shared whiteboard and watch videos in perfect sync. No accounts, no installs.
+          </p>
 
-            <div className="flex gap-3 w-full sm:w-auto">
+          {/* LAUNCH PANEL: create options apply to every create button on the page */}
+          <div className="relative max-w-xl mx-auto lg:mx-0 p-3 sm:p-4 rounded-3xl glass ring-brand text-left space-y-3">
+            <div className="flex flex-col sm:flex-row gap-2.5">
               <button
-                onClick={() => createRoom('watch')}
+                onClick={() => createRoom()}
                 disabled={loading}
-                className="flex-1 sm:flex-none px-5 sm:px-7 py-3.5 sm:py-4 text-xs sm:text-sm font-medium rounded-xl sm:rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-xl hover:bg-white/[0.08] hover:border-white/20 hover:-translate-y-1 transition-all duration-300"
+                className="group relative overflow-hidden flex-1 bg-sun text-ink-950 rounded-2xl p-1.5 pl-5 flex justify-between items-center hover:bg-sun-soft hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-70 transition-all duration-300 shadow-[0_18px_50px_-12px_rgba(255,208,52,0.55)]"
               >
-                Start Watching
+                <span className="font-extrabold text-base tracking-tight">
+                  {loading ? 'Creating Room...' : 'Create Room'}
+                </span>
+                <span className="w-11 h-11 bg-ink-950 rounded-xl flex items-center justify-center group-hover:translate-x-0.5 transition-transform duration-300">
+                  {loading
+                    ? <span className="w-4 h-4 rounded-full border-2 border-white/25 border-t-sun animate-spin" aria-hidden="true" />
+                    : <Icon name="arrowRight" className="w-5 h-5 text-sun" strokeWidth={2.5} />}
+                </span>
+                <span className="absolute inset-y-0 left-0 w-1/3 bg-white/40 animate-sheen pointer-events-none" aria-hidden="true" />
               </button>
-              <button
-                onClick={() => createRoom('canvas')}
-                disabled={loading}
-                className="flex-1 sm:flex-none px-5 sm:px-7 py-3.5 sm:py-4 text-xs sm:text-sm font-medium rounded-xl sm:rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-xl hover:bg-white/[0.08] hover:border-white/20 hover:-translate-y-1 transition-all duration-300"
-              >
-                Open Canvas
-              </button>
-            </div>
-          </div>
 
-          {/* ROOM OPTIONS — apply to every create button on the page */}
-          <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center lg:justify-start gap-3 max-w-xl mx-auto lg:max-w-none text-xs">
-            <div role="radiogroup" aria-label="Room lasts" className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.03] border border-white/10">
-              <span className="px-2 text-neutral-400">Lasts</span>
-              {EXPIRY_OPTIONS.map(opt => (
+              <div className="flex gap-2.5">
                 <button
-                  key={opt.label}
-                  role="radio"
-                  aria-checked={expiresIn === opt.value}
-                  onClick={() => setExpiresIn(opt.value)}
-                  className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
-                    expiresIn === opt.value ? 'bg-white/15 text-white' : 'text-neutral-400 hover:text-white'
-                  }`}
+                  onClick={() => createRoom('watch')}
+                  disabled={loading}
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold rounded-2xl bg-white/[0.05] border border-white/10 hover:bg-white/[0.09] hover:border-white/20 hover:-translate-y-0.5 transition-all duration-300"
                 >
-                  {opt.label}
+                  <Icon name="tv" className="w-4 h-4 text-rose" /> Start Watching
                 </button>
-              ))}
+                <button
+                  onClick={() => createRoom('canvas')}
+                  disabled={loading}
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold rounded-2xl bg-white/[0.05] border border-white/10 hover:bg-white/[0.09] hover:border-white/20 hover:-translate-y-0.5 transition-all duration-300"
+                >
+                  <Icon name="brush" className="w-4 h-4 text-grape" /> Open Canvas
+                </button>
+              </div>
             </div>
-            <label className="flex items-center gap-2 px-3 py-1 rounded-xl bg-white/[0.03] border border-white/10 focus-within:border-white/25 w-full sm:w-auto">
-              <span aria-hidden="true">🔒</span>
-              <input
-                type="password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="Password (optional)"
-                aria-label="Room password (optional)"
-                maxLength={100}
-                autoComplete="new-password"
-                className="bg-transparent py-1.5 outline-none text-white placeholder-neutral-500 w-full sm:w-44"
-              />
-            </label>
-          </div>
 
-          {/* JOIN BY CODE */}
-          <form onSubmit={joinRoom} className="flex items-center gap-2 max-w-md mx-auto lg:mx-0 w-full">
-            <input
-              value={joinCode}
-              onChange={e => setJoinCode(e.target.value)}
-              placeholder="Have a code or invite link?"
-              aria-label="Room code or invite link"
-              className="flex-1 min-w-0 px-4 py-3 rounded-xl bg-white/[0.03] border border-white/10 text-sm text-white placeholder-neutral-500 outline-none focus:border-white/25"
-            />
-            <button
-              type="submit"
-              disabled={!joinCode.trim() || joining}
-              className="px-5 py-3 rounded-xl text-sm font-bold bg-white/10 border border-white/10 hover:bg-white/15 disabled:opacity-40 transition-colors"
-            >
-              {joining ? 'Joining…' : 'Join'}
-            </button>
-          </form>
+            <div className="flex flex-col sm:flex-row gap-2.5 text-xs">
+              <div role="radiogroup" aria-label="Room lasts" className="flex items-center gap-0.5 p-1 rounded-xl bg-ink-950/60 border border-white/[0.07]">
+                <span className="pl-2 pr-1 text-zinc-500 inline-flex items-center gap-1.5">
+                  <Icon name="clock" className="w-3.5 h-3.5" />
+                  <span>Lasts</span>
+                </span>
+                {EXPIRY_OPTIONS.map(opt => (
+                  <button
+                    key={opt.label}
+                    role="radio"
+                    aria-checked={expiresIn === opt.value}
+                    onClick={() => setExpiresIn(opt.value)}
+                    className={`flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg font-bold whitespace-nowrap transition-all ${
+                      expiresIn === opt.value ? 'bg-white text-ink-950 shadow' : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex-1 flex items-center gap-2 px-3 rounded-xl bg-ink-950/60 border border-white/[0.07] focus-within:border-sun/50 transition-colors">
+                <Icon name="lock" className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0" />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="Password (optional)"
+                  aria-label="Room password (optional)"
+                  maxLength={100}
+                  autoComplete="new-password"
+                  className="bg-transparent py-2.5 outline-none text-white placeholder-zinc-500 w-full min-w-0"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center gap-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500" aria-hidden="true">
+              <span className="h-px flex-1 bg-white/[0.07]" /> or hop into a friend’s room <span className="h-px flex-1 bg-white/[0.07]" />
+            </div>
+
+            <form onSubmit={joinRoom} className="flex items-center gap-2">
+              <div className="flex-1 min-w-0 flex items-center gap-2 px-3 rounded-xl bg-ink-950/60 border border-white/[0.07] focus-within:border-sun/50 transition-colors">
+                <Icon name="hash" className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0" />
+                <input
+                  value={joinCode}
+                  onChange={e => setJoinCode(e.target.value)}
+                  placeholder="Room code or invite link"
+                  aria-label="Room code or invite link"
+                  className="flex-1 min-w-0 py-2.5 bg-transparent text-sm text-white placeholder-zinc-500 outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={!joinCode.trim() || joining}
+                className="px-5 py-2.5 rounded-xl text-sm font-extrabold bg-white text-ink-950 hover:bg-zinc-200 disabled:bg-white/10 disabled:text-zinc-500 transition-colors"
+              >
+                {joining ? 'Joining…' : 'Join'}
+              </button>
+            </form>
+          </div>
         </motion.div>
 
-        {/* RIGHT MOCKUP — Optimized for flexible layout scaling */}
+        {/* RIGHT: animated preview of a room */}
         <motion.div
-          initial={{ opacity: 0, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.7 }}
-          className="lg:col-span-5 relative w-full max-w-lg mx-auto lg:max-w-none mt-6 lg:mt-0"
+          initial={{ opacity: 0, scale: 0.95, rotate: 1 }}
+          animate={{ opacity: 1, scale: 1, rotate: 0 }}
+          transition={{ duration: 0.8, delay: 0.1 }}
+          className="lg:col-span-6 relative w-full max-w-xl mx-auto lg:max-w-none"
         >
-          <div className="absolute -inset-5 bg-gradient-to-r from-blue-500/10 via-indigo-500/10 to-purple-500/10 blur-[40px] rounded-full" />
-
-          <div className="relative h-[360px] sm:h-[440px] lg:h-[480px] rounded-[2rem] sm:rounded-[2.7rem] bg-white/[0.03] backdrop-blur-2xl border border-white/10 overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.7)]">
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.05),transparent_40%)] pointer-events-none" />
-
-            {/* TOP BAR */}
-            <div className="flex items-center justify-between border-b border-white/10 px-4 sm:px-6 py-4">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-500/40"></span>
-                <span className="w-2.5 h-2.5 rounded-full bg-yellow-500/40"></span>
-                <span className="w-2.5 h-2.5 rounded-full bg-green-500/40"></span>
-                <span className="text-[10px] text-neutral-500 ml-2 font-mono truncate max-w-[100px] sm:max-w-none">
-                  workspace_v1.config
-                </span>
-              </div>
-              <span className="px-2.5 py-0.5 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-[9px] text-emerald-400 font-bold uppercase tracking-wider whitespace-nowrap">
-                Multiplayer active
-              </span>
-            </div>
-
-            {/* BAR CONTENT */}
-            <div className="p-4 sm:p-6 flex flex-col h-[calc(100%-60px)]">
-              {/* CHAT BUBBLE */}
-              <div className="p-3 sm:p-4 bg-indigo-500/10 border border-indigo-500/20 backdrop-blur-xl rounded-xl sm:rounded-2xl max-w-[85%] self-start">
-                <p className="text-[10px] text-indigo-400 font-black mb-0.5">Alex</p>
-                <p className="text-xs sm:text-sm text-neutral-200">Let's sketch out the flowchart here!</p>
-              </div>
-
-              {/* MOCK CANVAS CONTAINER */}
-              <div className="relative flex-1 mt-4 rounded-xl sm:rounded-[2rem] border border-dashed border-white/10 bg-black/20 overflow-hidden flex items-center justify-center">
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(99,102,241,0.05),transparent_70%)]" />
-                
-                <div className="absolute top-4 sm:top-6 left-4 sm:left-6 px-3 py-1.5 rounded-xl rounded-tl-none bg-gradient-to-r from-purple-500 to-indigo-500 text-white text-xs font-black">
-                  🎨 Canvas active
-                </div>
-
-                <div className="text-center opacity-10 space-y-2">
-                  <div className="w-16 sm:w-24 h-1.5 bg-white rounded-full mx-auto"></div>
-                  <div className="w-10 sm:w-16 h-1.5 bg-white rounded-full mx-auto"></div>
-                </div>
-
-                {/* LIVE CURSOR */}
-                <div className="absolute bottom-4 sm:bottom-6 right-4 sm:right-6 flex items-center gap-1.5 sm:gap-2">
-                  <svg className="w-4 h-4 sm:w-5 sm:h-5 text-pink-400 fill-current" viewBox="0 0 24 24">
-                    <path d="M21 3L3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z" />
-                  </svg>
-                  <span className="px-2 sm:px-3 py-0.5 sm:py-1 bg-pink-400 text-black font-black text-[10px] sm:text-xs rounded-md shadow-lg">
-                    Sarah
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
+          <LivePreview />
         </motion.div>
       </header>
 
       {/* FEATURES */}
       <section className="relative max-w-7xl mx-auto px-4 sm:px-6 py-16 lg:py-24">
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[70%] h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
-
-        <div className="text-center max-w-3xl mx-auto mb-14 sm:text-center space-y-4">
-          <h2 className="text-2xl sm:text-4xl md:text-5xl font-black tracking-tight text-white px-2">
-            Everything organized in persistent spaces
+        <div className="text-center max-w-3xl mx-auto mb-12 sm:mb-16 space-y-4">
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-coral">Everything in one room</p>
+          <h2 className="text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-[-0.03em] text-white">
+            Three ways to hang out. <span className="text-brand whitespace-nowrap">One link.</span>
           </h2>
-          <p className="text-neutral-400 text-sm sm:text-base md:text-lg max-w-xl mx-auto">
-            Why use four different applications when you can host your community inside one cohesive platform?
+          <p className="text-zinc-400 text-sm sm:text-base md:text-lg max-w-xl mx-auto">
+            Stop juggling a chat app, a whiteboard and a screen share. Everyone you invite lands in the same place.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-          {[
-            {
-              title: 'Conversations alive',
-              desc: 'Real-time chat with typing indicators, emoji reactions, and a live list of who’s in the room.',
-              color: 'blue',
-              icon: 'M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z'
-            },
-            {
-              title: 'Media Sync',
-              desc: 'Queue up YouTube or video links and watch in sync. The host controls playback and can pass the remote.',
-              color: 'purple',
-              icon: 'M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z'
-            },
-            {
-              title: 'Think Visually',
-              desc: 'A shared whiteboard to sketch ideas, map out flows, and pin sticky notes, with live cursors and zoom.',
-              color: 'emerald',
-              icon: 'M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z'
-            },
-            {
-              title: 'Private When You Want',
-              desc: 'Lock a room with a password and choose how long it lasts: an hour, a day, or no time limit.',
-              color: 'yellow',
-              icon: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z'
-            }
-          ].map((card, i) => (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          {FEATURES.map((card, i) => (
             <motion.div
-              key={i}
-              initial={{ opacity: 0, y: 20 }}
+              key={card.title}
+              initial={{ opacity: 0, y: 24 }}
               whileInView={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
-              viewport={{ once: true }}
-              className="group relative overflow-hidden rounded-2xl sm:rounded-[2rem] bg-white/[0.03] border border-white/10 backdrop-blur-2xl p-6 sm:p-7 hover:-translate-y-1.5 hover:border-white/20 transition-all duration-300 shadow-xl"
+              transition={{ delay: i * 0.07, duration: 0.5 }}
+              viewport={{ once: true, margin: '-60px' }}
+              className={`group relative overflow-hidden rounded-3xl glass p-6 sm:p-8 hover:-translate-y-1 hover:border-white/15 transition-all duration-300 ${card.span}`}
             >
-              <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.04),transparent_60%)]" />
-              
-              {/* TAILWIND COLOR RESOLUTION FALLBACK STRINGS */}
-              <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl flex items-center justify-center border border-white/10 mb-5 ${
-                card.color === 'blue' ? 'bg-blue-500/10' :
-                card.color === 'purple' ? 'bg-purple-500/10' :
-                card.color === 'emerald' ? 'bg-emerald-500/10' : 'bg-yellow-500/10'
-              }`}>
-                <svg className={`w-5 h-5 sm:w-6 sm:h-6 ${
-                  card.color === 'blue' ? 'text-blue-400' :
-                  card.color === 'purple' ? 'text-purple-400' :
-                  card.color === 'emerald' ? 'text-emerald-400' : 'text-yellow-400'
-                }`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d={card.icon} />
-                </svg>
+              <div className={`absolute -top-24 -right-24 w-64 h-64 rounded-full blur-3xl opacity-25 group-hover:opacity-50 transition-opacity duration-500 ${card.glow}`} aria-hidden="true" />
+
+              <div className={`relative w-12 h-12 rounded-2xl flex items-center justify-center mb-6 text-ink-950 shadow-lg ${card.tile}`}>
+                <Icon name={card.icon} className="w-5 h-5" strokeWidth={2.4} />
               </div>
 
-              <h3 className="text-lg sm:text-xl font-black text-white mb-2.5">{card.title}</h3>
-              <p className="text-neutral-400 text-xs sm:text-sm leading-relaxed">{card.desc}</p>
+              <h3 className="relative text-xl sm:text-2xl font-extrabold text-white mb-2 tracking-tight">{card.title}</h3>
+              <p className="relative text-zinc-400 text-sm leading-relaxed max-w-md">{card.desc}</p>
+
+              <ul className="relative mt-6 flex flex-wrap gap-2">
+                {card.chips.map(chip => (
+                  <li key={chip} className="px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.08] text-[11px] font-semibold text-zinc-300">
+                    {chip}
+                  </li>
+                ))}
+              </ul>
             </motion.div>
           ))}
         </div>
       </section>
 
-      {/* REALTIME INFRASTRUCTURE STATUS */}
+      {/* HOW IT WORKS */}
       <section className="relative max-w-7xl mx-auto px-4 sm:px-6 py-12 lg:py-16">
-        <div className="relative overflow-hidden rounded-2xl sm:rounded-[3rem] border border-white/10 bg-white/[0.02] backdrop-blur-2xl p-8 sm:p-14 text-center shadow-2xl">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_bottom,rgba(59,130,246,0.05),transparent_70%)]" />
-          
-          <div className="relative z-10 max-w-3xl mx-auto space-y-4 sm:space-y-6">
-            <div className="inline-block px-3.5 py-1.5 bg-black/40 border border-white/10 text-[10px] text-neutral-400 rounded-full font-mono tracking-widest">
-              ENGINE STATUS: <span className="text-emerald-400 font-black ml-1">0ms SYNC</span>
-            </div>
-            <h2 className="text-2xl sm:text-4xl md:text-5xl font-black tracking-tight">Built for live interaction.</h2>
-            <p className="text-neutral-400 text-xs sm:text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
-              See people thinking, drawing, typing, and reacting in real time. Instant syncing processes make every room interface feel alive, immersive, and truly co-present.
-            </p>
-          </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+          {STEPS.map((step, i) => (
+            <motion.div
+              key={step.title}
+              initial={{ opacity: 0, y: 20 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              transition={{ delay: i * 0.1, duration: 0.5 }}
+              viewport={{ once: true, margin: '-60px' }}
+              className="relative p-6 sm:p-7 rounded-3xl border border-white/[0.06] bg-white/[0.015]"
+            >
+              <span className="font-display text-6xl font-extrabold text-brand leading-none" aria-hidden="true">{i + 1}</span>
+              <h3 className="mt-4 text-lg font-extrabold text-white">{step.title}</h3>
+              <p className="mt-1.5 text-sm text-zinc-400 leading-relaxed">{step.desc}</p>
+            </motion.div>
+          ))}
         </div>
       </section>
 
-      {/* CTA CLOSING CONTAINER */}
-      <footer className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-16">
-        <div className="relative overflow-hidden rounded-2xl sm:rounded-[3rem] p-8 sm:p-16 md:p-20 bg-gradient-to-br from-indigo-600 via-indigo-700 to-blue-800 shadow-3xl text-center">
-          <div className="absolute -top-40 right-0 w-[250px] sm:w-[450px] h-[250px] sm:h-[450px] bg-cyan-400/10 rounded-full blur-[80px] sm:blur-[120px]" />
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,#ffffff10,transparent_45%)]" />
+      {/* CLOSING CTA */}
+      <footer className="relative max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-12">
+        <div className="relative overflow-hidden rounded-[2rem] sm:rounded-[3rem] p-8 sm:p-16 md:p-20 bg-brand text-center text-ink-950 shadow-[0_40px_120px_-40px_rgba(240,80,154,0.7)]">
+          <div className="absolute -top-32 -left-20 w-96 h-96 rounded-full bg-white/30 blur-3xl animate-aurora" aria-hidden="true" />
+          <div className="absolute -bottom-40 -right-10 w-[28rem] h-[28rem] rounded-full bg-grape/60 blur-3xl animate-aurora-slow" aria-hidden="true" />
+          <div className="absolute inset-0 opacity-[0.12] bg-[radial-gradient(#000_1px,transparent_1px)] bg-[size:18px_18px]" aria-hidden="true" />
 
-          <div className="relative z-10 space-y-6 sm:space-y-8">
-            <h2 className="text-3xl sm:text-5xl md:text-6xl font-black tracking-tight">Create your space.</h2>
-            <p className="text-blue-100 text-sm sm:text-base md:text-lg max-w-xl mx-auto leading-relaxed">
-              Start chatting, watching, and creating together in seconds. No complex configurations or logins needed.
+          <div className="relative space-y-6 sm:space-y-8">
+            <h2 className="text-4xl sm:text-6xl md:text-7xl font-extrabold tracking-[-0.04em]">Your room is waiting.</h2>
+            <p className="text-ink-950/75 text-base sm:text-lg max-w-xl mx-auto leading-relaxed font-medium">
+              Start one in a second, send the link, and you’re hanging out. Nobody needs an account.
             </p>
             <button
               onClick={() => createRoom()}
               disabled={loading}
-              className="w-full sm:w-auto px-8 sm:px-10 py-4 sm:py-5 bg-white text-indigo-700 rounded-xl sm:rounded-2xl font-black text-base sm:text-lg shadow-xl hover:scale-[1.02] sm:hover:scale-105 transition-all duration-300"
+              className="group inline-flex items-center gap-3 w-full sm:w-auto justify-center px-8 sm:px-10 py-4 sm:py-5 bg-ink-950 text-white rounded-2xl font-extrabold text-base sm:text-lg shadow-2xl hover:scale-[1.03] active:scale-100 disabled:opacity-70 transition-transform duration-300"
             >
-              {loading ? 'Initializing environment...' : 'Deploy Instant Workspace'}
+              {loading ? 'Setting up your room…' : 'Start a room, it’s free'}
+              <Icon name="arrowRight" className="w-5 h-5 text-sun group-hover:translate-x-1 transition-transform" strokeWidth={2.5} />
             </button>
           </div>
         </div>
 
-        <p className="mt-12 text-[10px] text-neutral-400 tracking-widest uppercase text-center">
-          SyncSpace © 2026. Built securely for immediate interaction.
-        </p>
+        <div className="mt-10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500">
+          <Logo />
+          <p>© 2026 SyncSpace. Made for hanging out online.</p>
+        </div>
       </footer>
     </div>
     </MotionConfig>
+  )
+}
+
+const WORDS = ['chat', 'sketch', 'watch', 'hang out']
+
+const FEATURES = [
+  {
+    title: 'Chat that feels alive',
+    desc: 'Messages with history, typing indicators, emoji reactions and a live list of who’s in the room.',
+    icon: 'chat',
+    chips: ['👍 Reactions', 'Typing dots', 'Who’s online'],
+    tile: 'bg-gradient-to-br from-sun to-coral',
+    glow: 'bg-sun',
+    span: 'lg:col-span-2',
+  },
+  {
+    title: 'Watch in sync',
+    desc: 'Queue YouTube, Vimeo or video links. The host drives playback and can pass the remote.',
+    icon: 'tv',
+    chips: ['Shared queue', 'Pass the remote'],
+    tile: 'bg-gradient-to-br from-coral to-rose',
+    glow: 'bg-rose',
+    span: '',
+  },
+  {
+    title: 'Think visually',
+    desc: 'A shared whiteboard with pens, sticky notes, live cursors, zoom and PNG export.',
+    icon: 'brush',
+    chips: ['Live cursors', 'Sticky notes', 'Undo'],
+    tile: 'bg-gradient-to-br from-rose to-grape',
+    glow: 'bg-grape',
+    span: '',
+  },
+  {
+    title: 'Private when you want',
+    desc: 'Lock a room with a password and pick how long it lasts. The creator can lock the board, remove people or delete the room.',
+    icon: 'lock',
+    chips: ['1 hour · 24 hours · forever', 'Password', '👑 Owner controls'],
+    tile: 'bg-gradient-to-br from-grape to-sky-400',
+    glow: 'bg-sky-500',
+    span: 'lg:col-span-2',
+  },
+]
+
+const STEPS = [
+  { title: 'Create a room', desc: 'One click. Choose how long it lasts and add a password if you like.' },
+  { title: 'Share the link', desc: 'Send the invite link or the room code. Friends join straight from it.' },
+  { title: 'Hang out', desc: 'Chat, draw and watch together. Everything updates for everyone, live.' },
+]
+
+const PREVIEW_CHAT = [
+  { name: 'Alex', color: '#4ECDC4', text: 'ok this trailer is unreal 🍿' },
+  { name: 'Sarah', color: '#FF6B6B', text: 'drawing the plan for saturday →' },
+  { name: 'You', color: '#FFD034', text: 'pizza at 8?', mine: true },
+]
+
+// A decorative, self-playing mock of a room: video in sync, a sketch being drawn, chat arriving
+function LivePreview() {
+  return (
+    <div className="relative" aria-hidden="true">
+      {/* glow */}
+      <div className="absolute -inset-6 bg-brand opacity-20 blur-[60px] rounded-full" />
+
+      {/* floating reaction */}
+      <div className="absolute -top-5 -left-3 sm:-left-8 z-20 animate-float">
+        <div className="px-3 py-1.5 rounded-full glass text-sm font-bold flex items-center gap-1.5 shadow-xl">
+          🎉 <span className="text-zinc-200">3</span>
+        </div>
+      </div>
+
+      {/* floating join toast */}
+      <motion.div
+        initial={{ opacity: 0, x: 20 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ delay: 2.2, duration: 0.5 }}
+        className="absolute -bottom-5 -right-2 sm:-right-6 z-20"
+      >
+        <div className="animate-float [animation-delay:-3s] flex items-center gap-2 pl-1.5 pr-3.5 py-1.5 rounded-full glass shadow-xl text-xs">
+          <Avatar name="Maya" color="#DDA0DD" size="xs" />
+          <span><b className="text-white">Maya</b> <span className="text-zinc-400">joined the room</span></span>
+        </div>
+      </motion.div>
+
+      <div className="relative rounded-[1.75rem] sm:rounded-[2.25rem] glass ring-brand overflow-hidden shadow-[0_40px_100px_-30px_rgba(0,0,0,0.9)]">
+        {/* window bar */}
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-white/[0.07]">
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-coral/70" />
+            <span className="w-2.5 h-2.5 rounded-full bg-sun/70" />
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/70" />
+            <span className="ml-3 font-mono text-[11px] text-zinc-400"><span className="text-brand">#</span>movie-night</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex">
+              {['#4ECDC4', '#FF6B6B', '#FFD034'].map((c, i) => (
+                <span key={c} className="w-5 h-5 rounded-full ring-2 ring-ink-850 -ml-1.5 first:ml-0" style={{ backgroundColor: c, zIndex: 3 - i }} />
+              ))}
+            </div>
+            <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider">3 live</span>
+          </div>
+        </div>
+
+        <div className="p-3 sm:p-4 space-y-3">
+          {/* video */}
+          <div className="relative h-36 sm:h-44 rounded-2xl overflow-hidden bg-gradient-to-b from-[#3b1d6e] via-[#c2417a] to-[#ffb347]">
+            <div className="absolute left-1/2 top-[58%] -translate-x-1/2 -translate-y-1/2 w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-gradient-to-b from-[#ffe9a3] to-[#ff8a5c] shadow-[0_0_60px_rgba(255,200,120,0.8)]" />
+            <div className="absolute inset-x-0 bottom-0 h-1/2 bg-[#1b0f2e] [clip-path:polygon(0_60%,18%_25%,32%_55%,50%_10%,66%_50%,82%_20%,100%_55%,100%_100%,0_100%)]" />
+            <div className="absolute inset-x-0 bottom-0 h-1/3 bg-[#0e0818] [clip-path:polygon(0_50%,25%_20%,45%_60%,70%_15%,100%_45%,100%_100%,0_100%)]" />
+
+            <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/50 backdrop-blur text-[10px] font-bold text-emerald-300">
+              <Icon name="check" className="w-3 h-3" strokeWidth={3} /> In sync
+            </div>
+            <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sun/90 text-[10px] font-extrabold text-ink-950 uppercase tracking-wider">
+              <Icon name="zap" className="w-3 h-3" strokeWidth={2.5} /> Host
+            </div>
+
+            <div className="absolute inset-x-3 bottom-2.5 flex items-center gap-2.5">
+              <Icon name="play" className="w-3.5 h-3.5 text-white fill-white" />
+              <div className="flex-1 h-1 rounded-full bg-white/25 overflow-hidden">
+                <motion.div
+                  className="h-full bg-white rounded-full"
+                  initial={{ width: '18%' }}
+                  animate={{ width: '92%' }}
+                  transition={{ duration: 24, ease: 'linear', repeat: Infinity }}
+                />
+              </div>
+              <span className="font-mono text-[10px] text-white/80">12:04</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-5 gap-3">
+            {/* canvas */}
+            <div className="col-span-3 relative h-40 sm:h-48 rounded-2xl bg-[#1c1c1f] bg-dots overflow-hidden border border-white/[0.05]">
+              <svg viewBox="0 0 200 150" className="absolute inset-0 w-full h-full">
+                <motion.path
+                  d="M20 110 C 40 60, 60 60, 75 95 S 115 130, 130 80 S 165 30, 182 60"
+                  fill="none"
+                  stroke="#f06292"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: [0, 1, 1] }}
+                  transition={{ duration: 6, times: [0, 0.5, 1], repeat: Infinity, ease: 'easeInOut' }}
+                />
+                <motion.circle
+                  cx="40" cy="40" r="16" fill="none" stroke="#5ecfa0" strokeWidth="3.5"
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 1.4, delay: 0.8 }}
+                />
+              </svg>
+              <div className="absolute top-3 right-3 w-[4.5rem] sm:w-20 p-2 rounded-sm bg-[#f5c842] text-ink-950 text-[10px] sm:text-[11px] font-bold leading-tight rotate-[4deg] shadow-lg">
+                saturday: park → pizza 🍕
+              </div>
+              {/* moving cursor */}
+              <motion.div
+                className="absolute left-0 top-0"
+                animate={{ x: [30, 120, 90, 30], y: [100, 60, 110, 100] }}
+                transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
+              >
+                <svg width="14" height="14" viewBox="0 0 18 18"><path d="M1 1l6.2 15.2 2.3-6.6 6.6-2.3z" fill="#FF6B6B" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg>
+                <span className="ml-2.5 -mt-0.5 inline-block px-1.5 py-px rounded-full rounded-tl-sm bg-[#FF6B6B] text-[9px] font-extrabold text-ink-950">Sarah</span>
+              </motion.div>
+            </div>
+
+            {/* chat */}
+            <div className="col-span-2 flex flex-col justify-end gap-1.5 h-40 sm:h-48">
+              {PREVIEW_CHAT.map((m, i) => (
+                <motion.div
+                  key={m.text}
+                  initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ delay: 0.6 + i * 0.7, duration: 0.35 }}
+                  className={`max-w-full px-2.5 py-1.5 rounded-xl text-[10px] sm:text-[11px] leading-snug ${
+                    m.mine
+                      ? 'self-end bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white rounded-tr-sm'
+                      : 'self-start bg-ink-800 text-zinc-200 border border-white/[0.06] rounded-tl-sm'
+                  }`}
+                >
+                  {!m.mine && <span className="block font-bold text-[9px]" style={{ color: m.color }}>{m.name}</span>}
+                  {m.text}
+                </motion.div>
+              ))}
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 2.8 }}
+                className="self-start flex gap-1 px-2.5 py-2 rounded-xl rounded-tl-sm bg-ink-800 border border-white/[0.06]"
+              >
+                <span className="w-1 h-1 rounded-full bg-zinc-300 animate-blink" />
+                <span className="w-1 h-1 rounded-full bg-zinc-300 animate-blink [animation-delay:0.2s]" />
+                <span className="w-1 h-1 rounded-full bg-zinc-300 animate-blink [animation-delay:0.4s]" />
+              </motion.div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }

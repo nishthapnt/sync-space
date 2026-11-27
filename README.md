@@ -6,7 +6,7 @@ Real-time rooms for hanging out online: chat, a shared whiteboard, and videos wa
 - **Canvas:** a shared 16:9 board with freehand drawing, sticky notes, an eraser, a select tool (move, resize, rotate, delete), undo/redo of your own changes, live cursors, zoom/pan (pinch, ctrl + scroll, or buttons) and PNG export. The board is saved, so it survives server restarts.
 - **Watch together:** a queue of YouTube, Vimeo or direct video links that plays in sync. One person (the host) controls playback and can hand control to someone else.
 - **Rooms:** set to last 1 hour, 24 hours or forever, with an optional password. Join by link or by code. Pick your own name and colour.
-- **Room owner:** whoever creates a room (👑) can lock the board so only they can edit it, remove people, and delete the room. Ownership is a secret key kept in the creator's browser.
+- **Room owner:** whoever creates a room (👑) can lock the board so only they can edit it, remove people, and delete the room. Ownership is a secret key kept in the creator's browser; the 👑 menu's **owner link** carries it to another device.
 
 ## Project layout
 
@@ -23,6 +23,7 @@ server/   Express + Socket.IO + MongoDB (deployed to Render)
   utils/            passwords/owner keys, canvas sanitising, board saving, rate limits,
                     idle-room cleanup, video titles
   test/             node:test suites (no database needed; it's stubbed)
+e2e/      Browser test of the whole app in Chrome (run.js starts everything; scenario.js is the test)
 ```
 
 ## Running locally
@@ -73,13 +74,17 @@ The client talks to `http://localhost:3001` unless `VITE_WS_SERVER_URL` says oth
 | client | `npm run build` | Production build into `client/dist` |
 | client | `npm test` | Vitest unit tests |
 | client | `npm run lint` | ESLint |
+| e2e | `npm test` | Browser test: builds the client, starts the server and a throwaway in-memory MongoDB, and drives Chrome through every feature (about 2 minutes) |
+
+The browser test needs `npm install` in `server`, `client` and `e2e`, and Google Chrome installed (or `CHROME_PATH` pointing at Chrome/Chromium). It never touches the database in your `.env`. It fails on any page error or Content-Security-Policy violation, and saves screenshots of failed steps plus the server log to `e2e/.output/`. The YouTube step is skipped when there's no internet.
 
 ## Deploying
 
-- **Server → Render** (Web Service): root directory `server`, build `npm install`, start `npm start`. Set `MONGO_URI` and, if your front end isn't at the default address, `CLIENT_ORIGINS`.
-- **Client → Vercel**: root directory `client`, framework Vite. Set `VITE_WS_SERVER_URL` to the Render URL. `client/vercel.json` rewrites every path to `index.html` so `/room/<code>` links work.
+- **Server → Render** (Web Service): root directory `server`, build `npm install`, start `npm start`, **health check path `/health`**. Set `MONGO_URI` and, if your front end isn't at the default address, `CLIENT_ORIGINS`. `/health` returns 200 only while the database is connected, so Render restarts the server if it loses MongoDB.
+- **Client → Vercel**: root directory `client`, framework Vite. Set `VITE_WS_SERVER_URL` to the Render URL. `client/vercel.json` rewrites every path to `index.html` so `/room/<code>` links work, and sets the security headers (see below).
+- **Render's free plan** stops the server after about 15 idle minutes, and the next visit waits up to a minute while it starts. The home page starts waking it as soon as it opens and says so if it's slow; a room shows "Connecting to the server…". A paid plan, or an uptime monitor hitting `/health` every few minutes, avoids the wait.
 
-**CI:** `.github/workflows/ci.yml` runs the server tests, and the client lint, tests and build, on every push to `main` and on every pull request.
+**CI:** `.github/workflows/ci.yml` runs the server tests, the client lint, tests and build, and the browser test, on every push to `main` and on every pull request.
 
 **Always deploy the server and client together.** They share the real-time protocol (for example, canvas objects must carry an `id`), so mixing versions breaks parts of a room.
 
@@ -87,8 +92,9 @@ The client talks to `http://localhost:3001` unless `VITE_WS_SERVER_URL` says oth
 
 - **The server is the source of truth.** Every socket event takes the room from the connection itself, never from the message, and the server checks permissions (only the host controls video) and validates every input.
 - **What's saved and what isn't.** Rooms, chat messages and boards are stored in MongoDB and deleted automatically when a room expires, or after `ROOM_IDLE_DAYS` of no use for rooms with no time limit. Who's online, the video queue and playback position live only in the server's memory, so they reset if the server restarts. The board is also kept in memory for speed, and every change is written to MongoDB as it happens.
-- **Owners** hold a random key handed out once, when the room is created; the server stores only its hash. Removing someone bans their browser identity from that room. A determined person can get back in by clearing their browser storage, so for real privacy use a password.
+- **Owners** hold a random key handed out once, when the room is created; the server stores only its hash. The owner link (`/room/<code>#owner=<key>`) keeps the key after `#`, which browsers never send to a server; the room page removes it from the address bar and only saves it once the server accepts it, and never replaces a key the browser already has. Removing someone bans their browser identity from that room. A determined person can get back in by clearing their browser storage, so for real privacy use a password.
 - **The server rebuilds canvas objects from a whitelist.** Only freehand paths and sticky notes are allowed, made from plain numbers, colours and text, because each object is recreated on every viewer's screen.
+- **Security headers.** The server sets the standard [helmet](https://helmetjs.github.io/) headers. The front end's Content-Security-Policy (in `client/vercel.json`) only lets scripts load from the site itself and the YouTube and Vimeo players, only allows YouTube and Vimeo frames, and stops other sites from framing SyncSpace. If you add another video provider (react-player supports Twitch, Wistia and others), add its script and frame hosts to `script-src` and `frame-src`, or its videos won't load.
 - **Room passwords are hashed with scrypt.** Wrong guesses are slowed down and rate-limited per IP.
 - **Identity is per browser.** A random name, colour and ID are kept in `localStorage`, so a reload keeps your name. A room's password is kept in `sessionStorage` for that tab only.
 

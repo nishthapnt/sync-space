@@ -1,10 +1,8 @@
-import express from 'express'
 import { createServer } from 'http'
 import { Server } from 'socket.io'
 import mongoose from 'mongoose'
-import cors from 'cors'
 import dotenv from 'dotenv'
-import roomRoutes from './routes/rooms.js'
+import { createApp } from './app.js'
 import { registerSocketHandlers, isRoomActive } from './socket/handlers.js'
 import { trustedProxyHops } from './utils/rateLimit.js'
 import { startIdleRoomCleanup, DEFAULT_IDLE_DAYS } from './utils/roomData.js'
@@ -27,8 +25,7 @@ const allowedOrigins = envOrigins.length ? envOrigins : DEFAULT_ORIGINS
 // Proxies in front of us (Render: 1), so rate limits see real client IPs
 const trustProxy = trustedProxyHops()
 
-const app = express()
-app.set('trust proxy', trustProxy)
+const app = createApp({ allowedOrigins, trustProxy })
 const httpServer = createServer(app) // Express and Socket.io share one HTTP server
 
 const io = new Server(httpServer, {
@@ -38,12 +35,6 @@ const io = new Server(httpServer, {
     credentials: true,
   },
 })
-
-// Requests without an Origin header (curl, health checks) pass; browsers on other
-// origins get no CORS headers and are blocked by the browser.
-app.use(cors({ origin: allowedOrigins, credentials: true }))
-app.use(express.json())
-app.use('/api/rooms', roomRoutes)
 
 registerSocketHandlers(io, { trustProxy })
 

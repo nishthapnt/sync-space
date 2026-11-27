@@ -60,3 +60,18 @@ describe('owner keys', () => {
     expect(localStorage.getItem('syncspace:owner:abc')).toBe('k1')
   })
 })
+
+describe('owner links', () => {
+  test('round-trip the key through the link’s #owner= part', () => {
+    const link = identity.ownerLink('https://app.test', 'abc123', 'k3y/with+odd=chars')
+    expect(link).toBe('https://app.test/room/abc123#owner=k3y%2Fwith%2Bodd%3Dchars')
+    expect(identity.ownerKeyFromHash(new URL(link).hash)).toBe('k3y/with+odd=chars')
+  })
+
+  test('ignore hashes without a usable key', () => {
+    for (const hash of ['', '#', '#abc123', '#owner=', '#owner=%E0%A4%A', `#owner=${'x'.repeat(101)}`, null]) {
+      expect(identity.ownerKeyFromHash(hash)).toBe(null)
+    }
+    expect(identity.ownerKeyFromHash('#tab=1&owner=abc')).toBe('abc')
+  })
+})

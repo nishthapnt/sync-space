@@ -70,3 +70,21 @@ export function saveOwnerKey(roomId, key) {
     localStorage.setItem(ownerKeyKey(roomId), key)
   } catch { /* storage blocked */ }
 }
+
+// A link that makes whoever opens it the room's owner, for managing the room from
+// another device. The key goes after "#", so it's never sent to any server.
+export function ownerLink(origin, roomId, key) {
+  return `${origin}/room/${roomId}#owner=${encodeURIComponent(key)}`
+}
+
+// Reads the key from an owner link's "#owner=..." part; null if there isn't a usable one
+export function ownerKeyFromHash(hash) {
+  const match = /(?:^#|&)owner=([^&]+)/.exec(String(hash ?? ''))
+  if (!match) return null
+  try {
+    const key = decodeURIComponent(match[1])
+    return key.length > 0 && key.length <= 100 ? key : null
+  } catch {
+    return null
+  }
+}
