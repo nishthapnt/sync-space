@@ -1,76 +1,12 @@
-import { test, before, after, beforeEach } from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { Server } from 'socket.io'
-import { io as connect } from 'socket.io-client'
-import Message from '../models/Message.js'
-import { registerSocketHandlers } from '../socket/handlers.js'
-
-// Message history needs MongoDB; these tests only exercise in-memory room logic.
-Message.find = () => ({ sort: () => ({ limit: async () => [] }) })
+import { setupServer, newRoom, join, waitFor, expectNo, mark } from './helpers.js'
 
 const URL_A = 'https://example.com/a.mp4'
 const URL_B = 'https://example.com/b.mp4'
 const URL_C = 'https://example.com/c.mp4'
 
-let httpServer, io, port
-const clients = []
-
-before(async () => {
-  httpServer = createServer()
-  io = new Server(httpServer)
-  registerSocketHandlers(io)
-  await new Promise((resolve) => httpServer.listen(0, resolve))
-  port = httpServer.address().port
-})
-
-after(async () => {
-  clients.forEach((c) => c.disconnect())
-  await io.close()
-})
-
-beforeEach(() => {
-  clients.splice(0).forEach((c) => c.disconnect())
-})
-
-let roomCounter = 0
-const newRoom = () => `room-${++roomCounter}`
-
-// Connects a client that records every event it receives, so tests can wait for
-// events that already arrived as well as ones still to come.
-async function join(roomId, username) {
-  const socket = connect(`http://localhost:${port}`, { forceNew: true })
-  socket.log = []
-  socket.onAny((event, data) => socket.log.push({ event, data }))
-  clients.push(socket)
-  await new Promise((resolve) => socket.on('connect', resolve))
-  socket.emit('room:join', { roomId, username, color: '#fff' })
-  await waitFor(socket, 'video:host')
-  return socket
-}
-
-function find(socket, event, predicate = () => true, from = 0) {
-  return socket.log.slice(from).find((e) => e.event === event && predicate(e.data))
-}
-
-async function waitFor(socket, event, predicate = () => true, from = 0, ms = 1000) {
-  const start = Date.now()
-  while (Date.now() - start < ms) {
-    const hit = find(socket, event, predicate, from)
-    if (hit) return hit.data
-    await new Promise((r) => setTimeout(r, 10))
-  }
-  throw new Error(`timed out waiting for "${event}"`)
-}
-
-// Asserts nothing matching arrives within a short window after `from`
-async function expectNo(socket, event, from, ms = 150) {
-  await new Promise((r) => setTimeout(r, ms))
-  assert.equal(find(socket, event, () => true, from), undefined, `unexpected "${event}"`)
-}
-
-// Marks "now" in a client's log so later waits only look at newer events
-const mark = (socket) => socket.log.length
+setupServer()
 
 test('first user to join becomes host and later joiners see the same host', async () => {
   const room = newRoom()
@@ -210,4 +146,56 @@ test('a late joiner receives host, queue and the current state with elapsed time
   assert.ok(state.timestamp >= 31 && state.timestamp < 33, `timestamp was ${state.timestamp}`)
   assert.equal((await waitFor(late, 'queue:update')).queue.length, 1)
   assert.equal((await waitFor(late, 'video:host')).hostId, host.id)
+})
+
+test('removing the playing item makes "next" continue from where it was', async () => {
+  const room = newRoom()
+  const host = await join(room, 'alice')
+  const viewer = await join(room, 'bob')
+
+  for (const url of [URL_A, URL_B, URL_C]) host.emit('queue:add', { url })
+  const { queue } = await waitFor(viewer, 'queue:update', (d) => d.queue.length === 3)
+
+  let at = mark(viewer)
+  host.emit('queue:play', { id: queue[1].id }) // B playing
+  await waitFor(viewer, 'video:setUrl', () => true, at)
+
+  at = mark(viewer)
+  host.emit('queue:remove', { id: queue[1].id }) // remove B while it plays
+  host.emit('queue:remove', { id: queue[0].id }) // and A, which was before it
+  await waitFor(viewer, 'queue:update', (d) => d.queue.length === 1, at)
+
+  at = mark(viewer)
+  host.emit('queue:next')
+  assert.equal((await waitFor(viewer, 'video:setUrl', () => true, at)).url, URL_C)
+})
+
+test('the host can hand control to another user in the room', async () => {
+  const room = newRoom()
+  const host = await join(room, 'alice')
+  const viewer = await join(room, 'bob')
+  const outsider = await join(newRoom(), 'mallory')
+
+  let at = mark(host)
+  viewer.emit('video:setHost', { id: viewer.id }) // not the host
+  host.emit('video:setHost', { id: outsider.id }) // not in the room
+  await expectNo(host, 'video:host', at)
+
+  host.emit('video:setHost', { id: viewer.id })
+  assert.equal((await waitFor(host, 'video:host', () => true, at)).hostId, viewer.id)
+
+  // The old host has lost control
+  at = mark(viewer)
+  host.emit('queue:add', { url: URL_A })
+  await expectNo(viewer, 'queue:update', at)
+})
+
+test('queue items get a title from the provider when one is available', async () => {
+  const room = newRoom()
+  const host = await join(room, 'alice')
+  host.emit('queue:add', { url: 'https://www.youtube.com/watch?v=abc123' })
+  host.emit('queue:add', { url: URL_B })
+
+  const { queue } = await waitFor(host, 'queue:update', (d) => d.queue[0]?.title === 'A YouTube Video')
+  assert.equal(queue[1].title ?? null, null)
 })
