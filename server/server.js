@@ -1,4 +1,5 @@
 import { createServer } from 'http'
+import dns from 'node:dns'
 import { Server } from 'socket.io'
 import mongoose from 'mongoose'
 import dotenv from 'dotenv'
@@ -41,6 +42,14 @@ registerSocketHandlers(io, { trustProxy })
 if (!process.env.MONGO_URI) {
   console.error('MONGO_URI is not set')
   process.exit(1)
+}
+
+// mongodb+srv:// URIs need an SRV DNS lookup, which some hosts' resolvers (e.g. Render)
+// fail with "querySrv ENOTFOUND". Point Node's resolver at public DNS for those lookups.
+// Override with DNS_SERVERS="a,b" or keep the system resolver with DNS_SERVERS=system.
+const dnsServers = (process.env.DNS_SERVERS || '1.1.1.1,8.8.8.8').trim()
+if (process.env.MONGO_URI.startsWith('mongodb+srv://') && dnsServers !== 'system') {
+  dns.setServers(dnsServers.split(',').map((s) => s.trim()).filter(Boolean))
 }
 
 mongoose.connect(process.env.MONGO_URI)
