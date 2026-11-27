@@ -1,6 +1,7 @@
 import { useId } from 'react'
 
-// The SyncSpace mark: two overlapping rings (two people, one space) on the sunset gradient
+// The SyncSpace mark: an "S" drawn as one line joining two dots (two people, in sync)
+// on the sunset gradient. public/favicon.svg is the same drawing; keep them matching.
 export function LogoMark({ className = 'w-9 h-9' }) {
   const id = useId()
   return (
@@ -13,8 +14,9 @@ export function LogoMark({ className = 'w-9 h-9' }) {
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="9" fill={`url(#${id})`} />
-      <circle cx="12.5" cy="16" r="6.25" fill="none" stroke="#fff" strokeWidth="2.6" />
-      <circle cx="19.5" cy="16" r="6.25" fill="none" stroke="#fff" strokeWidth="2.6" strokeOpacity="0.85" />
+      <path d="M20.16 8.8A4.8 4.8 0 1 0 16 16a4.8 4.8 0 1 1-4.16 7.2" fill="none" stroke="#fff" strokeWidth="2.8" strokeLinecap="round" />
+      <circle cx="20.16" cy="8.8" r="2.7" fill="#fff" />
+      <circle cx="11.84" cy="23.2" r="2.7" fill="#fff" />
     </svg>
   )
 }
