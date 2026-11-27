@@ -31,20 +31,16 @@ test('host leaving hands host to the longest-present user', async () => {
   assert.equal((await waitFor(third, 'video:host', (d) => d.hostId === second.id, at)).hostId, second.id)
 })
 
-test('only the host can add to the queue; the first item starts loading', async () => {
+test('anyone in the room can add to the queue; the first item starts loading', async () => {
   const room = newRoom()
   const host = await join(room, 'alice')
   const viewer = await join(room, 'bob')
 
-  const at = mark(host)
   viewer.emit('queue:add', { url: URL_A })
-  await expectNo(host, 'queue:update', at)
-
-  host.emit('queue:add', { url: URL_A })
-  const { queue } = await waitFor(viewer, 'queue:update', (d) => d.queue.length === 1)
+  const { queue } = await waitFor(host, 'queue:update', (d) => d.queue.length === 1)
   assert.equal(queue[0].url, URL_A)
 
-  const setUrl = await waitFor(viewer, 'video:setUrl')
+  const setUrl = await waitFor(host, 'video:setUrl')
   assert.equal(setUrl.url, URL_A)
   assert.equal(setUrl.itemId, queue[0].id)
   assert.equal(setUrl.autoplay, false)
@@ -110,25 +106,56 @@ test('queue:play jumps to an item and queue:remove drops it', async () => {
   await expectNo(viewer, 'video:setUrl', at)
 })
 
-test('only the host can change playback, and bad timestamps are ignored', async () => {
+test('anyone can play, pause and seek for everyone, and bad timestamps are ignored', async () => {
+  const room = newRoom()
+  const host = await join(room, 'alice')
+  const viewer = await join(room, 'bob')
+  const outsider = await join(newRoom(), 'mallory')
+  host.emit('queue:add', { url: URL_A })
+  await waitFor(viewer, 'video:setUrl')
+
+  // A viewer's play, pause and seek reach the host
+  let at = mark(host)
+  viewer.emit('video:play', { timestamp: 10 })
+  assert.equal((await waitFor(host, 'video:play', () => true, at)).timestamp, 10)
+  viewer.emit('video:pause', { timestamp: 11 })
+  assert.equal((await waitFor(host, 'video:pause', () => true, at)).timestamp, 11)
+  viewer.emit('video:seek', { timestamp: 20 })
+  assert.equal((await waitFor(host, 'video:seek', () => true, at)).timestamp, 20)
+
+  // ...and the host's reach the viewer
+  at = mark(viewer)
+  host.emit('video:play', { timestamp: 20 })
+  assert.equal((await waitFor(viewer, 'video:play', () => true, at)).timestamp, 20)
+
+  // Someone outside the room can't control it
+  at = mark(host)
+  outsider.emit('video:pause', { timestamp: 5 })
+  await expectNo(host, 'video:pause', at)
+
+  at = mark(viewer)
+  for (const timestamp of [-1, NaN, Infinity, '5', undefined]) host.emit('video:pause', { timestamp })
+  await expectNo(viewer, 'video:pause', at)
+})
+
+test("a host heartbeat sent just after someone pauses doesn't undo the pause", async () => {
   const room = newRoom()
   const host = await join(room, 'alice')
   const viewer = await join(room, 'bob')
   host.emit('queue:add', { url: URL_A })
   await waitFor(viewer, 'video:setUrl')
 
-  let at = mark(host)
-  viewer.emit('video:play', { timestamp: 10 })
-  viewer.emit('video:seek', { timestamp: 20 })
-  await expectNo(host, 'video:play', at)
-  await expectNo(host, 'video:seek', at, 0)
+  viewer.emit('video:pause', { timestamp: 40 })
+  await waitFor(host, 'video:pause')
 
-  at = mark(viewer)
-  for (const timestamp of [-1, NaN, Infinity, '5', undefined]) host.emit('video:play', { timestamp })
-  await expectNo(viewer, 'video:play', at)
+  // The host's heartbeat crossed the pause in flight and still says "playing"
+  const at = mark(viewer)
+  host.emit('video:sync', { timestamp: 41, playing: true })
+  await expectNo(viewer, 'video:sync', at)
 
-  host.emit('video:play', { timestamp: 12 })
-  assert.equal((await waitFor(viewer, 'video:play', () => true, at)).timestamp, 12)
+  const late = await join(room, 'carol')
+  const state = await waitFor(late, 'video:state')
+  assert.deepEqual([state.playing, state.timestamp], [false, 40])
 })
 
 test('a late joiner receives host, queue and the current state with elapsed time added', async () => {
@@ -184,9 +211,11 @@ test('the host can hand control to another user in the room', async () => {
   host.emit('video:setHost', { id: viewer.id })
   assert.equal((await waitFor(host, 'video:host', () => true, at)).hostId, viewer.id)
 
-  // The old host has lost control
+  // The old host can no longer manage the queue
+  viewer.emit('queue:add', { url: URL_A })
+  const { queue } = await waitFor(viewer, 'queue:update', (d) => d.queue.length === 1)
   at = mark(viewer)
-  host.emit('queue:add', { url: URL_A })
+  host.emit('queue:remove', { id: queue[0].id })
   await expectNo(viewer, 'queue:update', at)
 })
 

@@ -4,6 +4,7 @@ import socket from '../socket'
 import useRoomStore from '../store/useRoomStore'
 import { displayName } from '../utils/videoName'
 import Icon from './Icon'
+import Chat from './Chat'
 
 const DRIFT_THRESHOLD = 1.5   // seconds
 const SYNC_INTERVAL   = 5000  // ms
@@ -14,7 +15,7 @@ const SUPPRESS_MS     = 600   // ignore native events caused by our own programm
 export default function WatchTogether({ roomId }) {
   // react-player v3: the ref IS the underlying HTMLVideoElement
   const playerRef          = useRef(null)
-  const playerContainerRef = useRef(null)
+  const rootRef            = useRef(null)
   const readyRef           = useRef(false)
   const pendingRef         = useRef(null)   // state received before the player was ready
   const suppressUntilRef   = useRef(0)
@@ -26,6 +27,17 @@ export default function WatchTogether({ roomId }) {
   const [currentId, setCurrentId] = useState(null)
   const [status,    setStatus]    = useState('idle') // idle | loading | ready | error
   const [urlError,  setUrlError]  = useState('')
+  const [panel,     setPanel]     = useState('chat') // side panel: chat | queue
+
+  // Messages that arrive while the queue is showing, for a badge on the Chat tab
+  const messageCount = useRoomStore(s => s.messages.length)
+  const [seenCount, setSeenCount] = useState(0) // message count when the chat was last left
+  const unread = panel === 'chat' ? 0 : Math.max(0, messageCount - seenCount)
+
+  function showPanel(id) {
+    if (id !== 'chat' && panel === 'chat') setSeenCount(messageCount)
+    setPanel(id)
+  }
 
   // The server decides who the host is (see video:host); we just compare socket ids
   const [hostId, setHostId] = useState(null)
@@ -128,18 +140,16 @@ export default function WatchTogether({ roomId }) {
       setQueue(Array.isArray(q) ? q : [])
     }
 
+    // Anyone can play, pause or seek; the server relays it to everyone except the sender
     function onPlay({ timestamp }) {
-      if (isHostRef.current) return
       applyState({ playing: true, timestamp })
     }
 
     function onPause({ timestamp }) {
-      if (isHostRef.current) return
       applyState({ playing: false, timestamp })
     }
 
     function onSeek({ timestamp }) {
-      if (isHostRef.current) return
       applyState({ playing: isPlayingNow(), timestamp })
     }
 
@@ -193,21 +203,22 @@ export default function WatchTogether({ roomId }) {
     }
   }
 
-  // Native media events: only the host broadcasts, and never for our own programmatic changes
+  // Native media events: everyone broadcasts their own play/pause/seek, but never the
+  // changes we made ourselves to follow someone else
   function handlePlay() {
-    if (!readyRef.current || !isHostRef.current || isSuppressed()) return
+    if (!readyRef.current || isSuppressed()) return
     socket.emit('video:play', { roomId, timestamp: getCurrentTime() })
   }
 
   function handlePause() {
-    if (!readyRef.current || !isHostRef.current || isSuppressed()) return
+    if (!readyRef.current || isSuppressed()) return
     const el = playerRef.current
     if (el?.ended) return
     socket.emit('video:pause', { roomId, timestamp: getCurrentTime() })
   }
 
   function handleSeeked() {
-    if (!readyRef.current || !isHostRef.current || isSuppressed()) return
+    if (!readyRef.current || isSuppressed()) return
     socket.emit('video:seek', { roomId, timestamp: getCurrentTime() })
   }
 
@@ -222,8 +233,9 @@ export default function WatchTogether({ roomId }) {
     socket.emit('queue:next', { roomId })
   }
 
+  // Fullscreens the video together with the side panel, so the chat stays in view
   function toggleFullscreen() {
-    const container = playerContainerRef.current
+    const container = rootRef.current
     if (!container) return
     if (!document.fullscreenElement) {
       container.requestFullscreen().catch(err => console.error(err))
@@ -234,7 +246,7 @@ export default function WatchTogether({ roomId }) {
 
   function submitUrl() {
     const trimmed = inputUrl.trim()
-    if (!trimmed || !amController) return
+    if (!trimmed) return
     try {
       const { protocol } = new URL(trimmed)
       if (protocol !== 'http:' && protocol !== 'https:') throw new Error('protocol')
@@ -269,9 +281,8 @@ export default function WatchTogether({ roomId }) {
   }
 
   return (
-    <div className={`flex w-full h-full ${isMobile ? 'flex-col' : 'flex-row'}`}>
+    <div ref={rootRef} className={`flex w-full h-full [&:fullscreen]:bg-ink-900 ${isMobile ? 'flex-col' : 'flex-row'}`}>
       <div
-        ref={playerContainerRef}
         className={`relative ${url ? 'bg-black' : ''}`}
         style={isMobile ? { width: '100%', height: '56.25vw', flex: 'none' } : { flex: 1, height: '100%' }}
       >
@@ -302,10 +313,16 @@ export default function WatchTogether({ roomId }) {
             </div>
             <p className="relative font-display text-xl font-extrabold text-sand-soft mt-2">Nothing playing yet</p>
             <p className="relative text-sm text-stone-300 max-w-xs">
-              {amController
-                ? 'Paste a YouTube, Vimeo or video link in the queue and everyone watches in sync.'
-                : 'Waiting for the host to pick something…'}
+              Paste a YouTube, Vimeo or video link in the queue and everyone watches in sync.
             </p>
+            {panel !== 'queue' && (
+              <button
+                onClick={() => showPanel('queue')}
+                className="relative mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-ember text-ink-950 text-xs font-extrabold hover:bg-ember-soft transition-colors"
+              >
+                <Icon name="queue" className="w-3.5 h-3.5" /> Add a video
+              </button>
+            )}
           </div>
         )}
 
@@ -341,7 +358,7 @@ export default function WatchTogether({ roomId }) {
           <div className="absolute inset-0 z-[15] bg-black/85 flex flex-col items-center justify-center gap-1.5 text-center px-6">
             <p className="font-display text-lg font-bold text-sand-soft">Couldn’t load this video</p>
             <p className="text-xs text-stone-400">
-              {amController ? 'Pick another one from the queue' : 'Waiting for the host to pick another'}
+              {amController ? 'Pick another one from the queue' : 'Add another link, or wait for the host to pick one'}
             </p>
           </div>
         )}
@@ -362,37 +379,71 @@ export default function WatchTogether({ roomId }) {
       </div>
 
       <div
-        className={`flex flex-col min-h-0 overflow-hidden bg-ink-950/35 ${isMobile ? 'flex-1 w-full border-t' : 'w-80 flex-shrink-0 border-l'} border-sand/10`}
+        className={`flex flex-col min-h-0 overflow-hidden bg-ink-950/35 ${isMobile ? 'flex-1 w-full border-t' : 'w-80 xl:w-96 flex-shrink-0 border-l'} border-sand/10`}
       >
+        {/* Chat sits next to the video so nobody has to leave the player to talk */}
+        <div role="tablist" aria-label="Side panel" className="flex gap-1 p-1.5 border-b border-sand/[0.06] flex-shrink-0">
+          {[
+            { id: 'chat',  icon: 'chat',  label: 'Chat',  badge: unread },
+            { id: 'queue', icon: 'queue', label: 'Queue', badge: queue.length },
+          ].map(tab => {
+            const active = panel === tab.id
+            return (
+              <button
+                key={tab.id}
+                role="tab"
+                id={`watch-tab-${tab.id}`}
+                aria-selected={active}
+                aria-controls={`watch-panel-${tab.id}`}
+                onClick={() => showPanel(tab.id)}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  active ? 'bg-sand/10 text-sand-soft' : 'text-stone-400 hover:text-sand-soft hover:bg-sand/[0.05]'
+                }`}
+              >
+                <Icon name={tab.icon} className="w-3.5 h-3.5" />
+                {tab.label}
+                {tab.badge > 0 && (
+                  <span className={`min-w-4 h-4 px-1 rounded-full text-[10px] font-extrabold flex items-center justify-center ${
+                    tab.id === 'chat' ? 'bg-ember text-ink-950' : 'bg-sand/[0.08] text-stone-300'
+                  }`}>
+                    {tab.badge > 99 ? '99+' : tab.badge}
+                    {tab.id === 'chat' && <span className="sr-only"> new messages</span>}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Kept mounted while the queue shows, so a half-typed message isn't lost */}
+        <div role="tabpanel" id="watch-panel-chat" aria-labelledby="watch-tab-chat" className={`flex-1 min-h-0 ${panel === 'chat' ? 'flex' : 'hidden'}`}>
+          <Chat roomId={roomId} compact />
+        </div>
+
+        <div role="tabpanel" id="watch-panel-queue" aria-labelledby="watch-tab-queue" className={`flex-1 min-h-0 flex-col ${panel === 'queue' ? 'flex' : 'hidden'}`}>
         <div className="p-3.5 border-b border-sand/[0.06] flex-shrink-0">
           <div className="flex items-center justify-between mb-2.5">
             <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-stone-400">
               <Icon name="queue" className="w-3.5 h-3.5" />
-              {amController ? 'Add to the queue' : 'Up next'}
+              Add to the queue
             </p>
-            {queue.length > 0 && (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sand/[0.06] text-stone-300">{queue.length}</span>
-            )}
           </div>
           <div className="flex gap-2">
             <input
               value={inputUrl}
               onChange={e => setInputUrl(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && submitUrl()}
-              placeholder={amController ? 'Paste a YouTube or video link…' : 'The host picks what plays'}
+              placeholder="Paste a YouTube or video link…"
               aria-label="Video link to add to the queue"
-              disabled={!amController}
               className="flex-1 min-w-0 bg-ink-950/70 border border-sand/10 rounded-xl px-3 py-2 text-xs text-sand-soft placeholder-stone-500 outline-none focus:border-ember/60 disabled:opacity-40 transition"
             />
-            {amController && (
-              <button
-                onClick={submitUrl}
-                disabled={!inputUrl.trim()}
-                className="px-3.5 rounded-xl bg-ember text-ink-950 text-xs font-extrabold hover:bg-ember-soft disabled:bg-ember/15 disabled:text-ember/50 transition-colors"
-              >
-                Add
-              </button>
-            )}
+            <button
+              onClick={submitUrl}
+              disabled={!inputUrl.trim()}
+              className="px-3.5 rounded-xl bg-ember text-ink-950 text-xs font-extrabold hover:bg-ember-soft disabled:bg-ember/15 disabled:text-ember/50 transition-colors"
+            >
+              Add
+            </button>
           </div>
           {urlError && <p role="alert" className="text-[11px] text-red-300 mt-2">{urlError}</p>}
         </div>
@@ -464,7 +515,9 @@ export default function WatchTogether({ roomId }) {
             <span className="relative w-2 h-2 rounded-full bg-emerald-400" />
           </span>
           <span className="flex-1 min-w-0 truncate text-[11px] text-stone-400">
-            {amController ? 'You control playback' : `${hostName ?? 'The host'} controls playback`}
+            {amController
+              ? 'Everyone can play & pause · you manage the queue'
+              : `Everyone can play & pause · ${hostName ?? 'the host'} manages the queue`}
           </span>
           {amController && others.length > 0 && (
             <select
@@ -477,6 +530,7 @@ export default function WatchTogether({ roomId }) {
               {others.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
             </select>
           )}
+        </div>
         </div>
       </div>
     </div>

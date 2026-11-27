@@ -32,6 +32,9 @@ const MAX_FAILED_JOINS = 5;
 const WRONG_PASSWORD_DELAY_MS = 500;
 export const HISTORY_PAGE = 50;
 const TOUCH_INTERVAL_MS = 60_000;
+// After anyone plays, pauses or seeks, ignore the host's heartbeat for this long, so a
+// heartbeat sent just before the host heard about the change can't undo it
+const SYNC_GRACE_MS = 2000;
 const DEFAULT_COLOR = "#888888";
 export const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 
@@ -47,6 +50,7 @@ export const EVENT_LIMITS = {
   edit: 120,
   react: 30,
   queue: 20,
+  playback: 30,
   profile: 10,
   typing: 60,
   cursor: 400,
@@ -142,7 +146,7 @@ async function ensureBoard(roomId) {
 function currentVideoState(roomId) {
   const base = videoStates[roomId];
   if (!base) return null;
-  const { resumeIndex, ...state } = base;
+  const { resumeIndex, controlAt, ...state } = base;
   if (state.playing) state.timestamp += (Date.now() - state.lastUpdated) / 1000;
   return state;
 }
@@ -155,6 +159,7 @@ function loadItem(io, roomId, item, autoplay) {
     playing: autoplay,
     timestamp: 0,
     lastUpdated: Date.now(),
+    controlAt: Date.now(),
   };
   io.to(roomId).emit("video:setUrl", { url: item.url, itemId: item.id, autoplay });
 }
@@ -582,15 +587,31 @@ export function registerSocketHandlers(io, { trustProxy = 0 } = {}) {
 
     // ── VIDEO EVENTS ───────────────────────────────────
     // The server is the source of truth: the room comes from socket.data (never the
-    // payload) and only the room's host may change playback.
+    // payload). Anyone in the room can add videos and play, pause or seek; only the
+    // host picks or removes queue items, advances the queue and sends the heartbeat.
     function hostRoom() {
       const roomId = socket.data?.roomId;
       return roomId && roomHosts[roomId] === socket.id ? roomId : null;
     }
 
+    function memberRoom() {
+      const roomId = socket.data?.roomId;
+      return roomId && roomUsers[roomId]?.has(socket.id) ? roomId : null;
+    }
+
+    // A play, pause or seek from anyone in the room, relayed to everyone else
+    function controlPlayback(event, timestamp, changes) {
+      const roomId = memberRoom();
+      if (!roomId || !videoStates[roomId] || !isValidTime(timestamp) || !allow("playback")) return;
+
+      const now = Date.now();
+      Object.assign(videoStates[roomId], { ...changes, timestamp, lastUpdated: now, controlAt: now });
+      socket.to(roomId).emit(event, { timestamp });
+    }
+
     // ── QUEUE ──────────────────────────────────────────
     socket.on("queue:add", ({ url } = {}) => {
-      const roomId = hostRoom();
+      const roomId = memberRoom();
       if (!roomId || !isValidUrl(url) || !allow("queue")) return;
 
       const queue = (videoQueues[roomId] ??= []);
@@ -657,46 +678,25 @@ export function registerSocketHandlers(io, { trustProxy = 0 } = {}) {
     });
 
     socket.on("video:play", ({ timestamp } = {}) => {
-      const roomId = hostRoom();
-      if (!roomId || !videoStates[roomId] || !isValidTime(timestamp)) return;
-
-      Object.assign(videoStates[roomId], {
-        playing: true,
-        timestamp,
-        lastUpdated: Date.now(),
-      });
-
-      socket.to(roomId).emit("video:play", { timestamp });
+      controlPlayback("video:play", timestamp, { playing: true });
     });
 
     socket.on("video:pause", ({ timestamp } = {}) => {
-      const roomId = hostRoom();
-      if (!roomId || !videoStates[roomId] || !isValidTime(timestamp)) return;
-
-      Object.assign(videoStates[roomId], {
-        playing: false,
-        timestamp,
-        lastUpdated: Date.now(),
-      });
-
-      socket.to(roomId).emit("video:pause", { timestamp });
+      controlPlayback("video:pause", timestamp, { playing: false });
     });
 
     socket.on("video:seek", ({ timestamp } = {}) => {
-      const roomId = hostRoom();
-      if (!roomId || !videoStates[roomId] || !isValidTime(timestamp)) return;
-
-      Object.assign(videoStates[roomId], { timestamp, lastUpdated: Date.now() });
-
-      socket.to(roomId).emit("video:seek", { timestamp });
+      controlPlayback("video:seek", timestamp, {});
     });
 
     // Host heartbeat: refreshes the server's copy and lets viewers correct drift
     socket.on("video:sync", ({ timestamp, playing } = {}) => {
       const roomId = hostRoom();
-      if (!roomId || !videoStates[roomId] || !isValidTime(timestamp)) return;
+      const state = roomId && videoStates[roomId];
+      if (!state || !isValidTime(timestamp)) return;
+      if (Date.now() - state.controlAt < SYNC_GRACE_MS) return;
 
-      Object.assign(videoStates[roomId], {
+      Object.assign(state, {
         timestamp,
         playing: !!playing,
         lastUpdated: Date.now(),

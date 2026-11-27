@@ -402,9 +402,9 @@ const FEATURES = [
   },
   {
     title: 'Watch in sync',
-    desc: 'Queue YouTube, Vimeo or video links. The host drives playback and can pass the remote.',
+    desc: 'Anyone can queue YouTube, Vimeo or video links. When someone pauses or plays, it happens for everyone.',
     icon: 'tv',
-    chips: ['Shared queue', 'Pass the remote'],
+    chips: ['Shared queue', 'Anyone can pause'],
     tile: 'bg-peach',
     span: '',
   },

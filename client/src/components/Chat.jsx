@@ -10,7 +10,8 @@ const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉'] // matches 
 const GROUP_WINDOW_MS = 5 * 60 * 1000 // messages this close together from one person share a header
 const PICKER_ROOM = 64 // px needed above a message to open its emoji picker upwards
 
-export default function Chat({ roomId }) {
+// `compact`: a slim version for the side panel next to the video (no people list or header)
+export default function Chat({ roomId, compact = false }) {
   const [input, setInput] = useState('')
   const [sendError, setSendError] = useState('')
   const [pickerFor, setPickerFor] = useState(null) // message id whose emoji picker is open
@@ -23,6 +24,7 @@ export default function Chat({ roomId }) {
   const { messages, users, typingUsers, me, hasMoreHistory, prependHistory } = useRoomStore()
   const [loadingOlder, setLoadingOlder] = useState(false)
   const restoreScrollRef = useRef(null) // scrollHeight before older messages were added
+  const requestedOlderRef = useRef(false) // this copy of the chat asked for the older page
 
   const isMine = (sender) =>
     sender?.userId ? sender.userId === me?.userId : sender?.username === me?.username
@@ -57,6 +59,9 @@ export default function Chat({ roomId }) {
       timer = setTimeout(() => setSendError(''), 4000)
     }
     function onOlder({ messages: older = [], hasMore = false } = {}) {
+      // The chat can be open in two places at once; only the one that asked adds the page
+      if (!requestedOlderRef.current) return
+      requestedOlderRef.current = false
       setLoadingOlder(false)
       restoreScrollRef.current = older.length ? listRef.current?.scrollHeight ?? null : null
       prependHistory(older, hasMore)
@@ -75,8 +80,21 @@ export default function Chat({ roomId }) {
     const oldest = messages.find(m => m._id)
     if (!oldest || loadingOlder) return
     setLoadingOlder(true)
+    requestedOlderRef.current = true
     socket.emit('messages:older', { before: oldest._id })
   }
+
+  // Messages that arrive while this chat is hidden (another tab is open) can't be scrolled
+  // to, so catch up when it comes back into view
+  useEffect(() => {
+    const el = listRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && atBottomRef.current) bottomRef.current?.scrollIntoView({ block: 'end' })
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   // Close the emoji picker on any click outside it
   useEffect(() => {
@@ -132,7 +150,7 @@ export default function Chat({ roomId }) {
     <div className="flex h-full w-full text-stone-200 overflow-hidden">
 
       {/* People in the room (hidden on small screens; the header shows avatars instead) */}
-      <aside className="w-64 bg-ink-950/35 border-r border-sand/10 flex-col p-4 flex-shrink-0 hidden md:flex">
+      {!compact && <aside className="w-64 bg-ink-950/35 border-r border-sand/10 flex-col p-4 flex-shrink-0 hidden md:flex">
         <div className="flex items-center justify-between px-2 mt-1 mb-3">
           <h2 className="font-sans text-[11px] font-bold text-stone-400 uppercase tracking-[0.14em]">In the room</h2>
           <span className="min-w-6 h-6 px-2 rounded-full bg-sand/[0.06] text-[11px] font-bold text-stone-300 flex items-center justify-center">
@@ -171,13 +189,13 @@ export default function Chat({ roomId }) {
             </div>
           </div>
         </div>
-      </aside>
+      </aside>}
 
       {/* Main chat area */}
       <div className="flex-1 flex flex-col min-h-0 relative">
 
         {/* Header */}
-        <div className="h-14 border-b border-sand/[0.06] flex items-center px-4 md:px-6 justify-between flex-shrink-0 bg-ink-950/30">
+        {!compact && <div className="h-14 border-b border-sand/[0.06] flex items-center px-4 md:px-6 justify-between flex-shrink-0 bg-ink-950/30">
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-7 h-7 rounded-lg bg-sand/[0.05] text-stone-300 flex items-center justify-center flex-shrink-0">
               <Icon name="chat" className="w-3.5 h-3.5" />
@@ -200,10 +218,10 @@ export default function Chat({ roomId }) {
               Live
             </span>
           </div>
-        </div>
+        </div>}
 
         {/* Messages */}
-        <div ref={listRef} onScroll={handleScroll} role="log" aria-label="Chat messages" className="flex-1 min-h-0 overflow-y-auto px-4 py-5 md:px-6 bg-dots">
+        <div ref={listRef} onScroll={handleScroll} role="log" aria-label="Chat messages" className={`flex-1 min-h-0 overflow-y-auto bg-dots ${compact ? 'px-3 py-3' : 'px-4 py-5 md:px-6'}`}>
           <div className="max-w-4xl mx-auto">
             {hasMoreHistory && (
               <div className="flex justify-center mb-4">
@@ -218,13 +236,15 @@ export default function Chat({ roomId }) {
             )}
 
             {messages.length === 0 && !hasMoreHistory && (
-              <div className="min-h-[50vh] flex items-center justify-center">
+              <div className={`${compact ? 'min-h-[160px]' : 'min-h-[50vh]'} flex items-center justify-center`}>
                 <div className="text-center max-w-xs animate-fade-up">
                   <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-ember flex items-center justify-center">
                     <Icon name="chat" className="w-6 h-6 text-ink-950" strokeWidth={2.4} />
                   </div>
                   <h3 className="text-xl font-extrabold text-sand-soft">Welcome to <span className="text-ember">#{roomId}</span></h3>
-                  <p className="mt-1.5 text-sm text-stone-400">It’s quiet in here. Say hi 👋 and everyone in the room sees it instantly.</p>
+                  <p className="mt-1.5 text-sm text-stone-400">
+                    {compact ? 'Chat about what you’re watching. Everyone in the room sees it.' : 'It’s quiet in here. Say hi 👋 and everyone in the room sees it instantly.'}
+                  </p>
                 </div>
               </div>
             )}
@@ -242,7 +262,7 @@ export default function Chat({ roomId }) {
                   {grouped
                     ? <span className="w-8 flex-shrink-0" aria-hidden="true" />
                     : <Avatar name={msg.sender.username} color={msg.sender.color} size="sm" className="mt-0.5" />}
-                  <div className={`relative flex flex-col ${isMe ? 'items-end' : 'items-start'} max-w-[85%] md:max-w-[70%] min-w-0`}>
+                  <div className={`relative flex flex-col ${isMe ? 'items-end' : 'items-start'} ${compact ? 'max-w-[85%]' : 'max-w-[85%] md:max-w-[70%]'} min-w-0`}>
                     {!grouped && (
                       <div className={`flex items-baseline gap-2 mb-1 ${isMe ? 'flex-row-reverse' : ''}`}>
                         <span className="font-bold text-xs" style={{ color: isMe ? undefined : msg.sender.color }}>
@@ -342,7 +362,7 @@ export default function Chat({ roomId }) {
         </div>
 
         {/* Composer */}
-        <div className="px-3 pb-3 pt-2 md:px-4 md:pb-4 flex-shrink-0 w-full max-w-5xl mx-auto">
+        <div className={`flex-shrink-0 w-full max-w-5xl mx-auto ${compact ? 'px-2.5 pb-2.5 pt-1.5' : 'px-3 pb-3 pt-2 md:px-4 md:pb-4'}`}>
           {sendError && <p role="alert" className="text-xs text-red-300 mb-2 px-2">{sendError}</p>}
           <div className="relative flex items-end gap-2 rounded-2xl p-1.5 glass focus-within:border-sand/20 transition-shadow">
             <textarea

@@ -4,7 +4,7 @@ Real-time rooms for hanging out online: chat, a shared whiteboard, and videos wa
 
 - **Chat:** messages with history (scroll back with "Load earlier messages"), typing indicators, emoji reactions, and a live list of who's online.
 - **Canvas:** a shared 16:9 board with freehand drawing, sticky notes, an eraser, a select tool (move, resize, rotate, delete), undo/redo of your own changes, live cursors, zoom/pan (pinch, ctrl + scroll, or buttons) and PNG export. The board is saved, so it survives server restarts.
-- **Watch together:** a queue of YouTube, Vimeo or direct video links that plays in sync. One person (the host) controls playback and can hand control to someone else.
+- **Watch together:** a queue of YouTube, Vimeo or direct video links that plays in sync. Anyone in the room can add videos and play, pause or seek for everyone. One person (the host) picks or removes queue items and can hand that role to someone else.
 - **Rooms:** set to last 1 hour, 24 hours or forever, with an optional password. Join by link or by code. Pick your own name and colour.
 - **Room owner:** whoever creates a room (👑) can lock the board so only they can edit it, remove people, and delete the room. Ownership is a secret key kept in the creator's browser; the 👑 menu's **owner link** carries it to another device.
 
@@ -90,7 +90,7 @@ The browser test needs `npm install` in `server`, `client` and `e2e`, and Google
 
 ## How it works
 
-- **The server is the source of truth.** Every socket event takes the room from the connection itself, never from the message, and the server checks permissions (only the host controls video) and validates every input.
+- **The server is the source of truth.** Every socket event takes the room from the connection itself, never from the message, and the server checks permissions (e.g. only the host picks or removes queue items) and validates every input.
 - **What's saved and what isn't.** Rooms, chat messages and boards are stored in MongoDB and deleted automatically when a room expires, or after `ROOM_IDLE_DAYS` of no use for rooms with no time limit. Who's online, the video queue and playback position live only in the server's memory, so they reset if the server restarts. The board is also kept in memory for speed, and every change is written to MongoDB as it happens.
 - **Owners** hold a random key handed out once, when the room is created; the server stores only its hash. The owner link (`/room/<code>#owner=<key>`) keeps the key after `#`, which browsers never send to a server; the room page removes it from the address bar and only saves it once the server accepts it, and never replaces a key the browser already has. Removing someone bans their browser identity from that room. A determined person can get back in by clearing their browser storage, so for real privacy use a password.
 - **The server rebuilds canvas objects from a whitelist.** Only freehand paths and sticky notes are allowed, made from plain numbers, colours and text, because each object is recreated on every viewer's screen.
