@@ -129,42 +129,42 @@ export default function Chat({ roomId }) {
     new Date(msg.timestamp) - new Date(prev.timestamp) < GROUP_WINDOW_MS
 
   return (
-    <div className="flex h-full w-full bg-ink-950 text-zinc-200 overflow-hidden">
+    <div className="flex h-full w-full text-stone-200 overflow-hidden">
 
       {/* People in the room (hidden on small screens; the header shows avatars instead) */}
-      <aside className="w-64 bg-ink-900/80 border-r border-white/[0.06] flex-col p-4 flex-shrink-0 hidden md:flex">
+      <aside className="w-64 bg-ink-950/35 border-r border-sand/10 flex-col p-4 flex-shrink-0 hidden md:flex">
         <div className="flex items-center justify-between px-2 mt-1 mb-3">
-          <h2 className="font-sans text-[11px] font-bold text-zinc-400 uppercase tracking-[0.14em]">In the room</h2>
-          <span className="min-w-6 h-6 px-2 rounded-full bg-white/[0.06] text-[11px] font-bold text-zinc-300 flex items-center justify-center">
+          <h2 className="font-sans text-[11px] font-bold text-stone-400 uppercase tracking-[0.14em]">In the room</h2>
+          <span className="min-w-6 h-6 px-2 rounded-full bg-sand/[0.06] text-[11px] font-bold text-stone-300 flex items-center justify-center">
             {users.length}
           </span>
         </div>
 
         <ul className="flex-1 overflow-y-auto min-h-0 space-y-0.5 -mx-1">
           {users.map(u => (
-            <li key={u.id ?? u.username} className="flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-white/[0.04] transition-colors">
+            <li key={u.id ?? u.username} className="flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-sand/[0.04] transition-colors">
               <Avatar name={u.username} color={u.color} size="sm" online />
-              <span className="text-sm font-semibold text-zinc-200 truncate">{u.username}</span>
+              <span className="text-sm font-semibold text-stone-200 truncate">{u.username}</span>
               {u.isOwner && (
-                <span title="Room owner" className="text-sun flex-shrink-0">
+                <span title="Room owner" className="text-ember flex-shrink-0">
                   <Icon name="crown" className="w-3.5 h-3.5" />
                   <span className="sr-only">room owner</span>
                 </span>
               )}
               {isMine(u) && (
-                <span className="ml-auto text-[10px] font-bold uppercase tracking-wider bg-white/[0.07] px-2 py-0.5 rounded-full text-zinc-300">You</span>
+                <span className="ml-auto text-[10px] font-bold uppercase tracking-wider bg-sand/[0.07] px-2 py-0.5 rounded-full text-stone-300">You</span>
               )}
             </li>
           ))}
         </ul>
 
         {/* You */}
-        <div className="mt-auto pt-4 border-t border-white/[0.06]">
-          <div className="flex items-center gap-3 px-3 py-2.5 rounded-2xl bg-white/[0.04] ring-brand">
+        <div className="mt-auto pt-4 border-t border-sand/[0.06]">
+          <div className="flex items-center gap-3 px-3 py-2.5 rounded-2xl bg-sand/[0.04]">
             <Avatar name={me?.username} color={me?.color} size="md" />
             <div className="flex flex-col min-w-0">
-              <span className="text-sm font-bold text-white truncate">{me?.username}</span>
-              <span className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+              <span className="text-sm font-bold text-sand-soft truncate">{me?.username}</span>
+              <span className="text-[11px] text-stone-400 flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
                 Connected
               </span>
@@ -177,12 +177,12 @@ export default function Chat({ roomId }) {
       <div className="flex-1 flex flex-col min-h-0 relative">
 
         {/* Header */}
-        <div className="h-14 border-b border-white/[0.06] flex items-center px-4 md:px-6 justify-between flex-shrink-0 bg-ink-950/60 backdrop-blur-md">
+        <div className="h-14 border-b border-sand/[0.06] flex items-center px-4 md:px-6 justify-between flex-shrink-0 bg-ink-950/30">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-7 h-7 rounded-lg bg-white/[0.05] text-zinc-300 flex items-center justify-center flex-shrink-0">
+            <span className="w-7 h-7 rounded-lg bg-sand/[0.05] text-stone-300 flex items-center justify-center flex-shrink-0">
               <Icon name="chat" className="w-3.5 h-3.5" />
             </span>
-            <span className="font-display font-bold text-white text-base">Chat</span>
+            <span className="font-display font-bold text-sand-soft text-base">Chat</span>
           </div>
           <div className="flex items-center gap-3">
             {/* The sidebar's online list is hidden on small screens, so show who's here inline */}
@@ -190,7 +190,7 @@ export default function Chat({ roomId }) {
               {users.slice(0, 4).map(u => (
                 <Avatar key={u.id ?? u.username} name={u.username} color={u.color} size="xs" className="-ml-1.5 first:ml-0" />
               ))}
-              <span className="ml-2 text-xs text-zinc-400">{users.length} online</span>
+              <span className="ml-2 text-xs text-stone-400">{users.length} online</span>
             </div>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-400/10 text-emerald-300 text-[11px] font-bold rounded-full border border-emerald-400/20">
               <span className="relative flex w-1.5 h-1.5" aria-hidden="true">
@@ -210,7 +210,7 @@ export default function Chat({ roomId }) {
                 <button
                   onClick={loadOlder}
                   disabled={loadingOlder}
-                  className="px-3.5 py-1.5 rounded-full text-xs font-semibold text-zinc-300 glass hover:text-white disabled:opacity-50 transition-colors"
+                  className="px-3.5 py-1.5 rounded-full text-xs font-semibold text-stone-300 glass hover:text-sand-soft disabled:opacity-50 transition-colors"
                 >
                   {loadingOlder ? 'Loading…' : 'Load earlier messages'}
                 </button>
@@ -220,11 +220,11 @@ export default function Chat({ roomId }) {
             {messages.length === 0 && !hasMoreHistory && (
               <div className="min-h-[50vh] flex items-center justify-center">
                 <div className="text-center max-w-xs animate-fade-up">
-                  <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-brand flex items-center justify-center shadow-[0_12px_40px_-10px_rgba(240,80,154,0.7)] animate-float">
+                  <div className="mx-auto mb-4 w-14 h-14 rounded-2xl bg-ember flex items-center justify-center">
                     <Icon name="chat" className="w-6 h-6 text-ink-950" strokeWidth={2.4} />
                   </div>
-                  <h3 className="text-xl font-extrabold text-white">Welcome to <span className="text-brand">#{roomId}</span></h3>
-                  <p className="mt-1.5 text-sm text-zinc-400">It’s quiet in here. Say hi 👋 and everyone in the room sees it instantly.</p>
+                  <h3 className="text-xl font-extrabold text-sand-soft">Welcome to <span className="text-ember">#{roomId}</span></h3>
+                  <p className="mt-1.5 text-sm text-stone-400">It’s quiet in here. Say hi 👋 and everyone in the room sees it instantly.</p>
                 </div>
               </div>
             )}
@@ -248,7 +248,7 @@ export default function Chat({ roomId }) {
                         <span className="font-bold text-xs" style={{ color: isMe ? undefined : msg.sender.color }}>
                           {isMe ? 'You' : msg.sender.username}
                         </span>
-                        <span className="text-[10px] text-zinc-500">{time}</span>
+                        <span className="text-[10px] text-stone-500">{time}</span>
                       </div>
                     )}
                     <div className={`relative flex items-center gap-1 max-w-full ${isMe ? 'flex-row-reverse' : ''}`}>
@@ -256,8 +256,8 @@ export default function Chat({ roomId }) {
                         title={grouped ? time : undefined}
                         className={`min-w-0 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
                           isMe
-                            ? `bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white shadow-[0_8px_24px_-12px_rgba(192,38,211,0.8)] rounded-2xl ${grouped ? 'rounded-tr-lg' : 'rounded-tr-sm'}`
-                            : `bg-ink-800 text-zinc-100 border border-white/[0.06] rounded-2xl ${grouped ? 'rounded-tl-lg' : 'rounded-tl-sm'}`
+                            ? `bg-ember text-ink-950 font-medium rounded-2xl ${grouped ? 'rounded-tr-lg' : 'rounded-tr-sm'}`
+                            : `bg-ink-800/90 text-stone-100 border border-sand/10 rounded-2xl ${grouped ? 'rounded-tl-lg' : 'rounded-tl-sm'}`
                         }`}
                       >
                         {msg.content}
@@ -274,8 +274,8 @@ export default function Chat({ roomId }) {
                             }}
                             aria-label="Add reaction"
                             aria-expanded={pickerFor === msg._id}
-                            className={`w-7 h-7 rounded-full flex items-center justify-center text-zinc-400 hover:text-sun hover:bg-white/[0.06] transition-all ${
-                              pickerFor === msg._id ? 'opacity-100 text-sun' : 'opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-50'
+                            className={`w-7 h-7 rounded-full flex items-center justify-center text-stone-400 hover:text-ember hover:bg-sand/[0.06] transition-all ${
+                              pickerFor === msg._id ? 'opacity-100 text-ember' : 'opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-50'
                             }`}
                           >
                             <Icon name="smilePlus" className="w-3.5 h-3.5" />
@@ -290,7 +290,7 @@ export default function Chat({ roomId }) {
                             <button
                               key={emoji}
                               onClick={() => react(msg._id, emoji)}
-                              className="w-9 h-9 rounded-full hover:bg-white/10 text-lg transition-transform hover:scale-125 hover:-translate-y-0.5"
+                              className="w-9 h-9 rounded-full hover:bg-sand/10 text-lg transition-transform hover:scale-125 hover:-translate-y-0.5"
                             >
                               {emoji}
                             </button>
@@ -311,8 +311,8 @@ export default function Chat({ roomId }) {
                               aria-pressed={mine}
                               className={`px-2 py-0.5 rounded-full text-xs font-semibold border transition-all hover:scale-105 active:scale-95 animate-pop-in ${
                                 mine
-                                  ? 'bg-sun/15 border-sun/40 text-sun-soft'
-                                  : 'bg-ink-800 border-white/[0.08] text-zinc-300 hover:border-white/20'
+                                  ? 'bg-ember/15 border-ember/40 text-ember-soft'
+                                  : 'bg-ink-800 border-sand/[0.08] text-stone-300 hover:border-sand/20'
                               }`}
                             >
                               {emoji} {ids.length}
@@ -328,11 +328,11 @@ export default function Chat({ roomId }) {
 
             {/* Typing indicator */}
             {typingUsers.length > 0 && (
-              <div className="mt-4 flex items-center gap-2.5 pl-11 text-xs text-zinc-400 animate-pop-in">
-                <span className="flex gap-1 px-3 py-2.5 rounded-2xl rounded-tl-sm bg-ink-800 border border-white/[0.06]" aria-hidden="true">
-                  <span className="w-1.5 h-1.5 bg-zinc-300 rounded-full animate-blink" />
-                  <span className="w-1.5 h-1.5 bg-zinc-300 rounded-full animate-blink [animation-delay:0.2s]" />
-                  <span className="w-1.5 h-1.5 bg-zinc-300 rounded-full animate-blink [animation-delay:0.4s]" />
+              <div className="mt-4 flex items-center gap-2.5 pl-11 text-xs text-stone-400 animate-pop-in">
+                <span className="flex gap-1 px-3 py-2.5 rounded-2xl rounded-tl-sm bg-ink-800 border border-sand/[0.06]" aria-hidden="true">
+                  <span className="w-1.5 h-1.5 bg-stone-300 rounded-full animate-blink" />
+                  <span className="w-1.5 h-1.5 bg-stone-300 rounded-full animate-blink [animation-delay:0.2s]" />
+                  <span className="w-1.5 h-1.5 bg-stone-300 rounded-full animate-blink [animation-delay:0.4s]" />
                 </span>
                 <span>{typingUsers.join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing…</span>
               </div>
@@ -344,7 +344,7 @@ export default function Chat({ roomId }) {
         {/* Composer */}
         <div className="px-3 pb-3 pt-2 md:px-4 md:pb-4 flex-shrink-0 w-full max-w-5xl mx-auto">
           {sendError && <p role="alert" className="text-xs text-red-300 mb-2 px-2">{sendError}</p>}
-          <div className="relative flex items-end gap-2 rounded-2xl p-1.5 glass focus-within:border-white/20 focus-within:shadow-[0_0_0_3px_rgba(255,208,52,0.12),0_20px_50px_-20px_rgba(0,0,0,0.7)] transition-shadow">
+          <div className="relative flex items-end gap-2 rounded-2xl p-1.5 glass focus-within:border-sand/20 transition-shadow">
             <textarea
               value={input}
               onChange={handleInput}
@@ -357,14 +357,14 @@ export default function Chat({ roomId }) {
               placeholder="Type a message…"
               aria-label="Message"
               maxLength={MAX_MESSAGE_LENGTH}
-              className="flex-1 max-h-24 min-h-[40px] bg-transparent resize-none py-2.5 px-3 text-white text-sm focus:outline-none placeholder-zinc-500"
+              className="flex-1 max-h-24 min-h-[40px] bg-transparent resize-none py-2.5 px-3 text-sand-soft text-sm focus:outline-none placeholder-stone-500"
               rows="1"
             />
             <button
               onClick={sendMessage}
               aria-label="Send message"
               disabled={!input.trim()}
-              className="w-10 h-10 rounded-xl bg-sun text-ink-950 flex items-center justify-center shrink-0 shadow-[0_8px_24px_-8px_rgba(255,208,52,0.7)] hover:bg-sun-soft hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-30 disabled:shadow-none disabled:hover:translate-y-0 disabled:hover:bg-sun transition-all"
+              className="w-10 h-10 rounded-xl bg-ember text-ink-950 flex items-center justify-center shrink-0 hover:bg-ember-soft hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-30 disabled:shadow-none disabled:hover:translate-y-0 disabled:hover:bg-ember transition-all"
             >
               <Icon name="send" className="w-4 h-4" strokeWidth={2.4} />
             </button>

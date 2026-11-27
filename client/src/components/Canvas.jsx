@@ -11,7 +11,7 @@ import {
 
 const COLORS = ['#f5c842', '#f06292', '#5ecfa0', '#5ba4f5', '#b57cf6', '#f5845a', '#f0ede8']
 const BRUSH_SIZES = [2, 5, 10, 20]
-const BOARD_BG = '#1c1c1f'
+const BOARD_BG = '#19202b'
 const OUTSIDE_BG = '#0b0a11'
 const ZOOM_STEP = 1.25
 const MAX_BATCH = 500   // objects per restore/remove message (server limit)
@@ -21,7 +21,7 @@ const NOTE_STYLE = {
   width: 220,
   fontSize: 22,
   fontFamily: 'sans-serif',
-  fill: '#1c1c1f',
+  fill: '#141a23',
   lineHeight: 1.2,
   textAlign: 'left',
 }
@@ -666,7 +666,7 @@ export default function Canvas({ roomId }) {
   }
 
   const btnBase = 'w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 transition-all disabled:opacity-35 disabled:cursor-not-allowed'
-  const btnIdle = 'text-zinc-300 hover:text-white hover:bg-white/[0.08] enabled:active:scale-90'
+  const btnIdle = 'text-stone-300 hover:text-sand-soft hover:bg-sand/[0.08] enabled:active:scale-90'
 
   function toolBtn(t, icon, label) {
     const active = tool === t && !readOnly
@@ -678,7 +678,7 @@ export default function Canvas({ roomId }) {
         aria-label={label}
         aria-pressed={active}
         className={`${btnBase} ${active
-          ? 'bg-sun text-ink-950 shadow-[0_6px_20px_-6px_rgba(255,208,52,0.85)] scale-105'
+          ? 'bg-ember text-ink-950 scale-105'
           : btnIdle}`}
       >
         <Icon name={icon} className="w-[18px] h-[18px]" />
@@ -686,24 +686,24 @@ export default function Canvas({ roomId }) {
     )
   }
 
-  const divider = <div className="w-px h-6 bg-white/10 flex-shrink-0 mx-0.5" aria-hidden="true" />
+  const divider = <div className="w-px h-6 bg-sand/10 flex-shrink-0 mx-0.5" aria-hidden="true" />
 
   return (
     <div className="relative w-full h-full overflow-hidden" style={{ background: OUTSIDE_BG }}>
 
       {/* Toolbar */}
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] flex items-center gap-1 p-1.5 rounded-2xl glass ring-brand overflow-x-auto animate-fade-up [-webkit-overflow-scrolling:touch]">
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] flex items-center gap-1 p-1.5 rounded-2xl glass overflow-x-auto animate-fade-up [-webkit-overflow-scrolling:touch]">
         {toolBtn('draw', 'pencil', 'Draw')}
         {toolBtn('note', 'note', 'Sticky note: click the board to add one')}
         {toolBtn('erase', 'eraser', 'Eraser: drag over strokes and notes to remove them')}
         {toolBtn('select', 'cursor', 'Select: move, resize or rotate; double-click a note to edit')}
         {readOnly && (
-          <span role="status" className="inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 mx-1 rounded-lg bg-sun/10 text-sun text-[11px] font-bold flex-shrink-0">
+          <span role="status" className="inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 mx-1 rounded-lg bg-ember/10 text-ember text-[11px] font-bold flex-shrink-0">
             <Icon name="lock" className="w-3.5 h-3.5" /> Locked by the owner
           </span>
         )}
         {tool === 'select' && hasSelection && !readOnly && (
-          <button onClick={deleteSelected} title="Delete selected" aria-label="Delete selected" className={`${btnBase} text-coral bg-coral/10 hover:bg-coral/20 animate-pop-in`}>
+          <button onClick={deleteSelected} title="Delete selected" aria-label="Delete selected" className={`${btnBase} text-rust bg-rust/10 hover:bg-rust/20 animate-pop-in`}>
             <Icon name="trash" className="w-[18px] h-[18px]" />
           </button>
         )}
@@ -719,8 +719,8 @@ export default function Canvas({ roomId }) {
               aria-pressed={color === c}
               className="w-[22px] h-[22px] rounded-full flex-shrink-0 transition-transform hover:scale-115"
               style={{
-                background: `radial-gradient(circle at 30% 30%, rgba(255,255,255,0.45), transparent 60%), ${c}`,
-                boxShadow: color === c ? `0 0 0 2px #13111d, 0 0 0 4px ${c}, 0 0 14px ${c}` : 'inset 0 0 0 1px rgba(0,0,0,0.25)',
+                background: c,
+                boxShadow: color === c ? `0 0 0 2px #19202b, 0 0 0 4px ${c}` : 'inset 0 0 0 1px rgba(0,0,0,0.25)',
                 transform: color === c ? 'scale(1.1)' : undefined,
               }}
             />
@@ -735,7 +735,7 @@ export default function Canvas({ roomId }) {
             onClick={() => setBrushSize(size)}
             aria-label={`Brush size ${size}`}
             aria-pressed={brushSize === size}
-            className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${brushSize === size ? 'bg-white/[0.12]' : 'hover:bg-white/[0.06]'}`}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${brushSize === size ? 'bg-sand/[0.12]' : 'hover:bg-sand/[0.06]'}`}
           >
             <span className="rounded-full" style={{ width: `${Math.min(size, 18)}px`, height: `${Math.min(size, 18)}px`, background: color }} />
           </button>
@@ -769,7 +769,7 @@ export default function Canvas({ roomId }) {
         <button
           onClick={clearCanvas}
           disabled={readOnly}
-          className="h-9 px-3 rounded-xl flex items-center gap-1.5 flex-shrink-0 text-xs font-bold text-coral bg-coral/10 border border-coral/25 hover:bg-coral/20 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+          className="h-9 px-3 rounded-xl flex items-center gap-1.5 flex-shrink-0 text-xs font-bold text-rust bg-rust/10 border border-rust/25 hover:bg-rust/20 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
         >
           <Icon name="trash" className="w-3.5 h-3.5" />
           Clear
@@ -777,7 +777,7 @@ export default function Canvas({ roomId }) {
 
         <button
           onClick={downloadCanvas}
-          className="h-9 px-3 rounded-xl flex items-center gap-1.5 flex-shrink-0 text-xs font-bold text-zinc-200 border border-white/10 hover:bg-white/[0.08] hover:text-white transition-colors"
+          className="h-9 px-3 rounded-xl flex items-center gap-1.5 flex-shrink-0 text-xs font-bold text-stone-200 border border-sand/10 hover:bg-sand/[0.08] hover:text-sand-soft transition-colors"
         >
           <Icon name="download" className="w-3.5 h-3.5" />
           Export
@@ -785,7 +785,7 @@ export default function Canvas({ roomId }) {
       </div>
 
       {notice && (
-        <div role="status" className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl glass text-coral text-xs font-semibold whitespace-nowrap animate-pop-in">
+        <div role="status" className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl glass text-rust text-xs font-semibold whitespace-nowrap animate-pop-in">
           {notice}
         </div>
       )}
@@ -809,11 +809,11 @@ export default function Canvas({ roomId }) {
               }}
             >
               {/* The arrow's tip sits exactly on the cursor position */}
-              <svg width="18" height="18" viewBox="0 0 18 18" className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.6)]" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
                 <path d="M1 1l6.2 15.2 2.3-6.6 6.6-2.3z" fill={cursor.color || '#fff'} stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" />
               </svg>
               <div
-                className="ml-3 -mt-0.5 px-2 py-0.5 rounded-full rounded-tl-sm text-[10px] font-extrabold text-ink-950 whitespace-nowrap shadow-lg"
+                className="ml-3 -mt-0.5 px-2 py-0.5 rounded-full rounded-tl-sm text-[10px] font-extrabold text-ink-950 whitespace-nowrap "
                 style={{ background: cursor.color || '#fff' }}
               >
                 {cursor.username}

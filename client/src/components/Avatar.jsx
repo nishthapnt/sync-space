@@ -4,17 +4,13 @@ const SIZES = {
   md: 'w-9 h-9 text-sm',
 }
 
-// A coloured initial bubble, with a soft glow in the person's own colour
-export default function Avatar({ name = '?', color = '#a1a1aa', size = 'sm', className = '', online = false }) {
+// A flat coloured initial bubble. `ring` separates overlapping avatars; match it to the background.
+export default function Avatar({ name = '?', color = '#a1a1aa', size = 'sm', className = '', online = false, ring = 'ring-ink-900' }) {
   return (
     <span className={`relative inline-flex flex-shrink-0 ${className}`}>
       <span
-        className={`${SIZES[size]} rounded-full flex items-center justify-center font-extrabold text-ink-950 select-none`}
-        style={{
-          backgroundImage: `radial-gradient(circle at 30% 25%, rgba(255,255,255,0.55), transparent 55%)`,
-          backgroundColor: color,
-          boxShadow: `0 0 0 2px rgba(8,7,13,0.9), 0 4px 14px -4px ${color}`,
-        }}
+        className={`${SIZES[size]} rounded-full flex items-center justify-center font-extrabold text-ink-950 select-none ring-2 ${ring}`}
+        style={{ backgroundColor: color }}
         aria-hidden="true"
       >
         {name.charAt(0).toUpperCase()}

@@ -9,11 +9,8 @@ const RoomPage = lazy(() => import('./pages/RoomPage'))
 
 function Loading() {
   return (
-    <div role="status" className="h-screen w-screen bg-ink-950 text-zinc-400 flex flex-col items-center justify-center gap-4 text-sm">
-      <span className="relative">
-        <span className="absolute -inset-3 rounded-2xl bg-brand opacity-40 blur-xl animate-pulse" />
-        <LogoMark className="relative w-12 h-12 animate-float" />
-      </span>
+    <div role="status" className="h-screen w-screen bg-ink-950 text-stone-400 flex flex-col items-center justify-center gap-4 text-sm">
+      <LogoMark className="w-12 h-12 animate-pulse" />
       Loading room…
     </div>
   )
