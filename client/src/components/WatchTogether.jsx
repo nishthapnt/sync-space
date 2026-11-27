@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactPlayer from 'react-player'
 import socket from '../socket'
+import useRoomStore from '../store/useRoomStore'
+import { displayName } from '../utils/videoName'
 
 const DRIFT_THRESHOLD = 1.5   // seconds
 const SYNC_INTERVAL   = 5000  // ms
@@ -27,6 +29,9 @@ export default function WatchTogether({ roomId }) {
   // The server decides who the host is (see video:host); we just compare socket ids
   const [hostId, setHostId] = useState(null)
   const amController = !!hostId && hostId === socket.id
+  const users = useRoomStore(s => s.users)
+  const hostName = users.find(u => u.id === hostId)?.username
+  const others = users.filter(u => u.id !== socket.id)
 
   // Latest values for the long-lived socket listeners (avoids stale closures / re-subscribing)
   const isHostRef = useRef(amController)
@@ -246,6 +251,11 @@ export default function WatchTogether({ roomId }) {
     socket.emit('queue:play', { roomId, id })
   }
 
+  function passControl(id) {
+    if (!amController || !id) return
+    socket.emit('video:setHost', { id })
+  }
+
   function removeFromQueue(id) {
     if (!amController) return
     socket.emit('queue:remove', { roomId, id })
@@ -310,8 +320,8 @@ export default function WatchTogether({ roomId }) {
         </div>
 
         {url && (
-          <button onClick={toggleFullscreen} style={S.fsBtn}>
-            ⛶ Fullscreen
+          <button onClick={toggleFullscreen} style={S.fsBtn} aria-label="Toggle fullscreen">
+            <span aria-hidden="true">⛶</span> Fullscreen
           </button>
         )}
 
@@ -350,6 +360,7 @@ export default function WatchTogether({ roomId }) {
               onChange={e => setInputUrl(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && submitUrl()}
               placeholder={amController ? "Paste YouTube link..." : "Host controlling selection"}
+              aria-label="Video link to add to the queue"
               disabled={!amController}
               style={{
                 flex: 1, background: '#18181b', border: '1px solid rgba(255,255,255,0.08)',
@@ -386,6 +397,16 @@ export default function WatchTogether({ roomId }) {
                 <div
                   key={item.id}
                   onClick={() => amController && playFromQueue(item.id)}
+                  // The host can play an item from the keyboard too
+                  role={amController ? 'button' : undefined}
+                  tabIndex={amController ? 0 : undefined}
+                  aria-current={isActive ? 'true' : undefined}
+                  onKeyDown={e => {
+                    if (amController && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault()
+                      playFromQueue(item.id)
+                    }
+                  }}
                   style={{
                     padding: '6px 8px', borderRadius: '6px', marginBottom: '4px',
                     background: isActive ? 'rgba(255, 208, 52, 0.06)' : '#18181b',
@@ -397,11 +418,11 @@ export default function WatchTogether({ roomId }) {
                   <span style={{ fontSize: '10px', color: isActive ? '#FFD034' : '#71717a', flexShrink: 0 }}>
                     {isActive ? '▶' : `${i + 1}`}
                   </span>
-                  <span style={{
+                  <span title={item.url} style={{
                     fontSize: '11px', color: isActive ? '#f4f4f5' : '#a1a1aa',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1
                   }}>
-                    {item.url}
+                    {item.title || displayName(item.url)}
                   </span>
                   {amController && (
                     <button
@@ -420,9 +441,20 @@ export default function WatchTogether({ roomId }) {
 
         <div style={{ padding: '8px 12px', borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', gap: '6px', background: '#0e0e11', flexShrink: 0 }}>
           <div style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#10b981' }} />
-          <span style={{ fontSize: '10px', color: '#71717a' }}>
-            {amController ? 'Host privileges active' : 'Tracking host playback sequence'}
+          <span style={{ fontSize: '10px', color: '#71717a', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {amController ? 'You control playback' : `${hostName ?? 'The host'} controls playback`}
           </span>
+          {amController && others.length > 0 && (
+            <select
+              value=""
+              onChange={e => passControl(e.target.value)}
+              aria-label="Pass control to"
+              style={{ background: '#18181b', color: '#a1a1aa', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '6px', fontSize: '10px', padding: '3px 4px', maxWidth: '130px', cursor: 'pointer' }}
+            >
+              <option value="" disabled>Pass control…</option>
+              {others.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
+            </select>
+          )}
         </div>
       </div>
     </div>

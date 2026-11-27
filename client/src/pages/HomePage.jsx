@@ -1,35 +1,97 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import { motion, MotionConfig } from 'framer-motion'
 import axios from 'axios'
+import { saveRoomPassword, saveOwnerKey } from '../utils/username'
+import { parseRoomCode } from '../utils/roomCode'
+
+const API_URL = import.meta.env.VITE_WS_SERVER_URL || 'http://localhost:3001'
+
+const EXPIRY_OPTIONS = [
+  { value: '1h',  label: '1 hour' },
+  { value: '24h', label: '24 hours' },
+  { value: null,  label: 'No limit' },
+]
+const MIN_PASSWORD_LENGTH = 4 // matches the server
+
+// Positions are picked once per page load, outside render, so they stay put on re-render
+const PARTICLES = Array.from({ length: 20 }, () => ({
+  top: `${Math.random() * 100}%`,
+  left: `${Math.random() * 100}%`,
+  animationDelay: `${Math.random() * 5}s`,
+}))
 
 export default function HomePage() {
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [expiresIn, setExpiresIn] = useState('24h')
+  const [password, setPassword] = useState('')
+  const [joinCode, setJoinCode] = useState('')
+  const [joining, setJoining] = useState(false)
   const navigate = useNavigate()
 
-  async function createRoom() {
+  // `tab` opens the new room on that tab (e.g. 'watch' or 'canvas')
+  async function createRoom(tab) {
+    if (loading) return
+    if (password && password.length < MIN_PASSWORD_LENGTH) {
+      setError(`Passwords need at least ${MIN_PASSWORD_LENGTH} characters.`)
+      return
+    }
     setLoading(true)
+    setError('')
 
     try {
-      // FIXED: Swapped hardcoded localhost for your production Environment Variable
-      const API_URL = import.meta.env.VITE_WS_SERVER_URL || 'http://localhost:3001'
-      const { data } = await axios.post(
-        `${API_URL}/api/rooms`,
-        {
-          expiresIn: '24h'
-        }
-      )
+      const { data } = await axios.post(`${API_URL}/api/rooms`, {
+        expiresIn,
+        password: password || null,
+      })
 
-      navigate(`/room/${data.roomId}`)
-    } catch (error) {
-      console.error('Failed to create room', error)
+      // The creator shouldn't have to type the password they just chose,
+      // and keeps the key that makes them the room's owner
+      if (password) saveRoomPassword(data.roomId, password)
+      if (data.ownerKey) saveOwnerKey(data.roomId, data.ownerKey)
+      navigate(`/room/${data.roomId}${tab ? `?tab=${tab}` : ''}`)
+    } catch (err) {
+      console.error('Failed to create room', err)
+      setError('Couldn’t create a room. Check your connection and try again.')
     } finally {
       setLoading(false)
     }
   }
 
+  async function joinRoom(e) {
+    e.preventDefault()
+    if (joining) return
+    const code = parseRoomCode(joinCode)
+    if (!code) {
+      setError('That doesn’t look like a room code or invite link.')
+      return
+    }
+    setJoining(true)
+    setError('')
+
+    try {
+      await axios.get(`${API_URL}/api/rooms/${encodeURIComponent(code)}`)
+      navigate(`/room/${code}`) // private rooms ask for the password there
+    } catch (err) {
+      setError(err.response?.status === 404
+        ? 'No room with that code. It may have expired.'
+        : 'Couldn’t reach the server. Check your connection and try again.')
+    } finally {
+      setJoining(false)
+    }
+  }
+
   return (
+    // Respects the visitor's "reduce motion" setting for every animation below
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen bg-[#050507] text-white overflow-x-hidden relative selection:bg-[#FFD034] selection:text-black antialiased w-full">
+
+      {error && (
+        <div role="alert" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[200] w-[calc(100%-2rem)] max-w-md px-4 py-3 rounded-xl bg-red-950/90 border border-red-800/60 text-red-200 text-sm text-center backdrop-blur-xl shadow-xl">
+          {error}
+        </div>
+      )}
 
       {/* NOISE */}
       <div className="fixed inset-0 opacity-[0.03] pointer-events-none bg-[radial-gradient(circle,#fff_1px,transparent_1px)] bg-[size:22px_22px] z-[100]" />
@@ -47,15 +109,11 @@ export default function HomePage() {
 
       {/* FLOATING PARTICLES — Reduced count on mobile for performance */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {[...Array(20)].map((_, i) => (
+        {PARTICLES.map((style, i) => (
           <div
             key={i}
             className="absolute w-[2px] h-[2px] rounded-full bg-white/20 animate-pulse hidden sm:block"
-            style={{
-              top: `${Math.random() * 100}%`,
-              left: `${Math.random() * 100}%`,
-              animationDelay: `${Math.random() * 5}s`
-            }}
+            style={style}
           />
         ))}
       </div>
@@ -106,7 +164,7 @@ export default function HomePage() {
           {/* HERO ACTIONS */}
           <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 pt-2 max-w-xl mx-auto lg:max-w-none">
             <button
-              onClick={createRoom}
+              onClick={() => createRoom()}
               disabled={loading}
               className="group w-full sm:w-auto min-w-[240px] bg-[#FFD034] text-neutral-950 rounded-full p-1.5 pl-6 flex justify-between items-center hover:bg-[#ffe071] hover:-translate-y-1 transition-all duration-300 active:translate-y-1 shadow-[0_20px_60px_rgba(255,208,52,0.18)]"
             >
@@ -122,19 +180,72 @@ export default function HomePage() {
 
             <div className="flex gap-3 w-full sm:w-auto">
               <button
-                onClick={createRoom}
+                onClick={() => createRoom('watch')}
+                disabled={loading}
                 className="flex-1 sm:flex-none px-5 sm:px-7 py-3.5 sm:py-4 text-xs sm:text-sm font-medium rounded-xl sm:rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-xl hover:bg-white/[0.08] hover:border-white/20 hover:-translate-y-1 transition-all duration-300"
               >
                 Start Watching
               </button>
               <button
-                onClick={createRoom}
+                onClick={() => createRoom('canvas')}
+                disabled={loading}
                 className="flex-1 sm:flex-none px-5 sm:px-7 py-3.5 sm:py-4 text-xs sm:text-sm font-medium rounded-xl sm:rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-xl hover:bg-white/[0.08] hover:border-white/20 hover:-translate-y-1 transition-all duration-300"
               >
                 Open Canvas
               </button>
             </div>
           </div>
+
+          {/* ROOM OPTIONS — apply to every create button on the page */}
+          <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center lg:justify-start gap-3 max-w-xl mx-auto lg:max-w-none text-xs">
+            <div role="radiogroup" aria-label="Room lasts" className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.03] border border-white/10">
+              <span className="px-2 text-neutral-400">Lasts</span>
+              {EXPIRY_OPTIONS.map(opt => (
+                <button
+                  key={opt.label}
+                  role="radio"
+                  aria-checked={expiresIn === opt.value}
+                  onClick={() => setExpiresIn(opt.value)}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                    expiresIn === opt.value ? 'bg-white/15 text-white' : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 px-3 py-1 rounded-xl bg-white/[0.03] border border-white/10 focus-within:border-white/25 w-full sm:w-auto">
+              <span aria-hidden="true">🔒</span>
+              <input
+                type="password"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                placeholder="Password (optional)"
+                aria-label="Room password (optional)"
+                maxLength={100}
+                autoComplete="new-password"
+                className="bg-transparent py-1.5 outline-none text-white placeholder-neutral-500 w-full sm:w-44"
+              />
+            </label>
+          </div>
+
+          {/* JOIN BY CODE */}
+          <form onSubmit={joinRoom} className="flex items-center gap-2 max-w-md mx-auto lg:mx-0 w-full">
+            <input
+              value={joinCode}
+              onChange={e => setJoinCode(e.target.value)}
+              placeholder="Have a code or invite link?"
+              aria-label="Room code or invite link"
+              className="flex-1 min-w-0 px-4 py-3 rounded-xl bg-white/[0.03] border border-white/10 text-sm text-white placeholder-neutral-500 outline-none focus:border-white/25"
+            />
+            <button
+              type="submit"
+              disabled={!joinCode.trim() || joining}
+              className="px-5 py-3 rounded-xl text-sm font-bold bg-white/10 border border-white/10 hover:bg-white/15 disabled:opacity-40 transition-colors"
+            >
+              {joining ? 'Joining…' : 'Join'}
+            </button>
+          </form>
         </motion.div>
 
         {/* RIGHT MOCKUP — Optimized for flexible layout scaling */}
@@ -217,27 +328,27 @@ export default function HomePage() {
           {[
             {
               title: 'Conversations alive',
-              desc: 'Instant real-time messaging featuring typing indicators, active presence status flags, and custom rooms.',
+              desc: 'Real-time chat with typing indicators, emoji reactions, and a live list of who’s in the room.',
               color: 'blue',
               icon: 'M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z'
             },
             {
               title: 'Media Sync',
-              desc: 'Host synchronization movie sessions or dive into YouTube rabbit holes with fully responsive playback state sharing.',
+              desc: 'Queue up YouTube or video links and watch in sync. The host controls playback and can pass the remote.',
               color: 'purple',
               icon: 'M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z'
             },
             {
               title: 'Think Visually',
-              desc: 'An infinite multiplayer drawing board to sketch custom ideas, make flowcharts, or post quick sticky thoughts.',
+              desc: 'A shared whiteboard to sketch ideas, map out flows, and pin sticky notes, with live cursors and zoom.',
               color: 'emerald',
               icon: 'M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z'
             },
             {
-              title: 'Mini OS Environment',
-              desc: 'Every individual space bundles persistent history records, structural storage components, and layout files securely.',
+              title: 'Private When You Want',
+              desc: 'Lock a room with a password and choose how long it lasts: an hour, a day, or no time limit.',
               color: 'yellow',
-              icon: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v4a2 2 0 01-2 2H6a2 2 0 01-2-2V6z'
+              icon: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z'
             }
           ].map((card, i) => (
             <motion.div
@@ -301,7 +412,7 @@ export default function HomePage() {
               Start chatting, watching, and creating together in seconds. No complex configurations or logins needed.
             </p>
             <button
-              onClick={createRoom}
+              onClick={() => createRoom()}
               disabled={loading}
               className="w-full sm:w-auto px-8 sm:px-10 py-4 sm:py-5 bg-white text-indigo-700 rounded-xl sm:rounded-2xl font-black text-base sm:text-lg shadow-xl hover:scale-[1.02] sm:hover:scale-105 transition-all duration-300"
             >
@@ -310,10 +421,11 @@ export default function HomePage() {
           </div>
         </div>
 
-        <p className="mt-12 text-[10px] text-neutral-600 tracking-widest uppercase text-center">
+        <p className="mt-12 text-[10px] text-neutral-400 tracking-widest uppercase text-center">
           SyncSpace © 2026. Built securely for immediate interaction.
         </p>
       </footer>
     </div>
+    </MotionConfig>
   )
 }

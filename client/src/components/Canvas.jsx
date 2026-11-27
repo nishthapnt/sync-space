@@ -2,9 +2,48 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { fabric } from 'fabric'
 import socket from '../socket'
 import useRoomStore from '../store/useRoomStore'
+import { randomId } from '../utils/username'
+import {
+  BOARD_WIDTH, BOARD_HEIGHT, DEFAULT_VIEW,
+  clampView, zoomAt, panBy, viewScale, toViewportTransform,
+} from '../utils/canvasView'
 
 const COLORS = ['#f5c842', '#f06292', '#5ecfa0', '#5ba4f5', '#b57cf6', '#f5845a', '#f0ede8']
 const BRUSH_SIZES = [2, 5, 10, 20]
+const BOARD_BG = '#1c1c1f'
+const OUTSIDE_BG = '#111113'
+const ZOOM_STEP = 1.25
+const MAX_BATCH = 500   // objects per restore/remove message (server limit)
+const MAX_UNDO = 100
+
+const NOTE_STYLE = {
+  width: 220,
+  fontSize: 22,
+  fontFamily: 'sans-serif',
+  fill: '#1c1c1f',
+  lineHeight: 1.2,
+  textAlign: 'left',
+}
+
+// What the select tool can change, per object type; sent to others when an edit ends
+const UPDATE_KEYS = {
+  path: ['left', 'top', 'angle', 'scaleX', 'scaleY', 'skewX', 'skewY', 'flipX', 'flipY'],
+  textbox: ['left', 'top', 'angle', 'scaleX', 'scaleY', 'skewX', 'skewY', 'flipX', 'flipY', 'text', 'width'],
+}
+
+// The editable state of an object, for undo/redo of moves and text edits
+function snapshotOf(obj) {
+  const keys = UPDATE_KEYS[obj.type] ?? []
+  return Object.fromEntries(keys.map((key) => [key, obj[key]]))
+}
+
+const toJson = (obj) => obj.toObject(['id'])
+
+function chunks(list, size) {
+  const out = []
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
+  return out
+}
 
 function throttle(fn, ms) {
   let last = 0
@@ -17,57 +56,235 @@ function throttle(fn, ms) {
   }
 }
 
+// Objects are only grabbable with the select tool, and only hit-testable with select or erase.
+// `tool` is 'locked' while the owner has locked the board.
+function prepareObject(obj, tool) {
+  obj.set({ selectable: tool === 'select', evented: tool === 'select' || tool === 'erase' })
+}
+
+function isTyping(target) {
+  return !!target?.closest?.('input, textarea, select, [contenteditable="true"]')
+}
+
 export default function Canvas({ roomId }) {
   const wrapperRef = useRef(null)
   const canvasRef = useRef(null)
   const fabricRef = useRef(null)
-
-  const { me } = useRoomStore()
+  const viewRef = useRef(DEFAULT_VIEW)
 
   const [tool, setTool] = useState('draw')
   const [color, setColor] = useState('#f5c842')
   const [brushSize, setBrushSize] = useState(5)
-  const [cursors, setCursors] = useState({})
+  const [cursors, setCursors] = useState({}) // socket id -> { x, y, username, color } in board units
+  const [view, setView] = useState({ ...DEFAULT_VIEW, scale: 1 }) // for the cursor overlay + buttons
+  const [notice, setNotice] = useState('')
+  const [hasSelection, setHasSelection] = useState(false)
+  const [undoState, setUndoState] = useState({ canUndo: false, canRedo: false })
 
-  const stateRef = useRef({ roomId, me })
-  useEffect(() => {
-    stateRef.current = { roomId, me }
-  }, [roomId, me])
+  // The owner can lock the board; then everyone else just watches
+  const boardLocked = useRoomStore(s => s.boardLocked)
+  const isOwner = useRoomStore(s => !!s.users.find(u => u.id === socket.id)?.isOwner)
+  const readOnly = boardLocked && !isOwner
 
   // ─────────────────────────────
-  // Brush Sync
+  // Tool Sync
   // ─────────────────────────────
-  const syncBrush = useCallback(() => {
+  const brushRef = useRef({ tool, color, brushSize, readOnly })
+  const effectiveTool = () => (brushRef.current.readOnly ? 'locked' : brushRef.current.tool)
+
+  const applyTool = useCallback(() => {
     const canvas = fabricRef.current
     if (!canvas) return
+    const { color, brushSize } = brushRef.current
+    const tool = effectiveTool()
 
     if (!canvas.freeDrawingBrush) {
       canvas.freeDrawingBrush = new fabric.PencilBrush(canvas)
     }
+    canvas.isDrawingMode = tool === 'draw'
+    canvas.freeDrawingBrush.color = color
+    canvas.freeDrawingBrush.width = brushSize
 
-    if (tool === 'draw') {
-      canvas.isDrawingMode = true
-      canvas.freeDrawingBrush.color = color
-      canvas.freeDrawingBrush.width = brushSize
-    } else if (tool === 'erase') {
-      canvas.isDrawingMode = true
-      canvas.freeDrawingBrush.color = '#1c1c1f'
-      canvas.freeDrawingBrush.width = brushSize * 3
-    } else {
-      canvas.isDrawingMode = false
+    canvas.defaultCursor = tool === 'erase' || tool === 'note' ? 'crosshair' : 'default'
+    canvas.hoverCursor = tool === 'erase' ? 'crosshair' : 'move'
+    if (tool !== 'select') canvas.discardActiveObject()
+    canvas.getObjects().forEach((obj) => prepareObject(obj, tool))
+    canvas.requestRenderAll()
+  }, [])
+
+  useEffect(() => {
+    brushRef.current = { tool, color, brushSize, readOnly }
+    applyTool()
+  }, [tool, color, brushSize, readOnly, applyTool])
+
+  // ─────────────────────────────
+  // Undo / Redo (your own actions only)
+  // ─────────────────────────────
+  // Entries: { type: 'add' | 'remove' | 'clear', objects: [json] } or
+  //          { type: 'update', id, before, after }
+  const undoRef = useRef([])
+  const redoRef = useRef([])
+  const snapshotsRef = useRef(new Map()) // id -> last known editable state
+  const eraseBatchRef = useRef(null)     // one undo entry per eraser drag
+
+  const syncUndoState = useCallback(() => {
+    setUndoState({ canUndo: undoRef.current.length > 0, canRedo: redoRef.current.length > 0 })
+  }, [])
+
+  const record = useCallback((entry) => {
+    undoRef.current.push(entry)
+    if (undoRef.current.length > MAX_UNDO) undoRef.current.shift()
+    redoRef.current = []
+    syncUndoState()
+  }, [syncUndoState])
+
+  const findById = useCallback((ids) => {
+    const wanted = new Set(ids)
+    return fabricRef.current?.getObjects().filter((obj) => wanted.has(obj.id)) ?? []
+  }, [])
+
+  // Adds objects from JSON locally (skipping any already there), optionally telling others
+  const addFromJson = useCallback((list, { broadcast }) => {
+    const canvas = fabricRef.current
+    if (!canvas || !list.length) return
+    const present = new Set(canvas.getObjects().map((o) => o.id))
+    const fresh = list.filter((json) => !present.has(json.id))
+    if (!fresh.length) return
+
+    fabric.util.enlivenObjects(fresh, (objects) => {
+      if (!objects || fabricRef.current !== canvas) return
+      objects.forEach((obj) => {
+        prepareObject(obj, effectiveTool())
+        snapshotsRef.current.set(obj.id, snapshotOf(obj))
+        canvas.add(obj)
+      })
+      canvas.requestRenderAll()
+    })
+    if (broadcast) chunks(fresh, MAX_BATCH).forEach((objects) => socket.emit('canvas:restore', { objects }))
+  }, [])
+
+  const removeByIds = useCallback((ids) => {
+    const canvas = fabricRef.current
+    const objects = findById(ids)
+    if (!canvas || !objects.length) return
+    if (objects.includes(canvas.getActiveObject())) canvas.discardActiveObject()
+    objects.forEach((obj) => canvas.remove(obj))
+    canvas.requestRenderAll()
+    chunks(objects.map((o) => o.id), MAX_BATCH).forEach((batch) => socket.emit('canvas:remove', { ids: batch }))
+  }, [findById])
+
+  const setProps = useCallback((id, props) => {
+    const canvas = fabricRef.current
+    const [obj] = findById([id])
+    if (!canvas || !obj) return // someone else removed it meanwhile
+    obj.set(props)
+    obj.setCoords()
+    snapshotsRef.current.set(id, snapshotOf(obj))
+    canvas.requestRenderAll()
+    socket.emit('canvas:update', { id, props })
+  }, [findById])
+
+  const clearAll = useCallback(() => {
+    const canvas = fabricRef.current
+    if (!canvas) return
+    canvas.clear()
+    canvas.requestRenderAll()
+    setNotice('')
+    socket.emit('canvas:clear')
+  }, [])
+
+  const applyEntry = useCallback((entry, direction) => {
+    const undoing = direction === 'undo'
+    switch (entry.type) {
+      case 'add':
+        if (undoing) removeByIds(entry.objects.map((o) => o.id))
+        else addFromJson(entry.objects, { broadcast: true })
+        break
+      case 'remove':
+        if (undoing) addFromJson(entry.objects, { broadcast: true })
+        else removeByIds(entry.objects.map((o) => o.id))
+        break
+      case 'clear':
+        if (undoing) addFromJson(entry.objects, { broadcast: true })
+        else clearAll()
+        break
+      case 'update':
+        setProps(entry.id, undoing ? entry.before : entry.after)
+        break
     }
-  }, [tool, color, brushSize])
+  }, [addFromJson, removeByIds, setProps, clearAll])
+
+  const undo = useCallback(() => {
+    if (brushRef.current.readOnly) return
+    const entry = undoRef.current.pop()
+    if (!entry) return
+    fabricRef.current?.discardActiveObject()
+    applyEntry(entry, 'undo')
+    redoRef.current.push(entry)
+    syncUndoState()
+  }, [applyEntry, syncUndoState])
+
+  const redo = useCallback(() => {
+    if (brushRef.current.readOnly) return
+    const entry = redoRef.current.pop()
+    if (!entry) return
+    fabricRef.current?.discardActiveObject()
+    applyEntry(entry, 'redo')
+    undoRef.current.push(entry)
+    syncUndoState()
+  }, [applyEntry, syncUndoState])
+
+  // Removes objects locally, tells everyone else, and records it for undo
+  const removeObjects = useCallback((objects) => {
+    const canvas = fabricRef.current
+    const withIds = objects.filter((obj) => obj?.id)
+    if (!canvas || !withIds.length) return
+    const json = withIds.map(toJson)
+    if (eraseBatchRef.current) {
+      // Part of an eraser drag: extend the drag's single undo entry
+      if (!eraseBatchRef.current.objects.length) record(eraseBatchRef.current)
+      eraseBatchRef.current.objects.push(...json)
+    } else {
+      record({ type: 'remove', objects: json })
+    }
+    canvas.discardActiveObject()
+    withIds.forEach((obj) => canvas.remove(obj))
+    canvas.requestRenderAll()
+    socket.emit('canvas:remove', { ids: withIds.map((obj) => obj.id) })
+  }, [record])
+
+  // ─────────────────────────────
+  // Zoom & Pan
+  // ─────────────────────────────
+  const applyView = useCallback((next) => {
+    const canvas = fabricRef.current
+    if (!canvas) return
+    const width = canvas.getWidth()
+    const height = canvas.getHeight()
+    const clamped = clampView(next, width, height)
+    viewRef.current = clamped
+    canvas.setViewportTransform(toViewportTransform(clamped, width, height))
+    setView({ ...clamped, scale: viewScale(clamped, width, height) })
+  }, [])
+
+  const zoomBy = useCallback((factor) => {
+    const canvas = fabricRef.current
+    if (!canvas) return
+    applyView(zoomAt(viewRef.current, factor, canvas.getWidth() / 2, canvas.getHeight() / 2, canvas.getWidth(), canvas.getHeight()))
+  }, [applyView])
 
   // ─────────────────────────────
   // Initialize Fabric Canvas
   // ─────────────────────────────
   useEffect(() => {
-    if (!canvasRef.current) return
+    const wrapper = wrapperRef.current
+    if (!canvasRef.current || !wrapper) return
 
     const canvas = new fabric.Canvas(canvasRef.current, {
-      backgroundColor: '#1c1c1f',
       isDrawingMode: true,
-      selection: true,
+      selection: false,          // one object at a time keeps transforms simple to sync
+      perPixelTargetFind: true,  // hit the stroke itself, not its bounding box
+      targetFindTolerance: 6,
       allowTouchScrolling: false // Prevents screen dragging/scrolling while drawing
     })
 
@@ -77,176 +294,426 @@ export default function Canvas({ roomId }) {
     canvas.upperCanvasEl.style.pointerEvents = 'auto'
     canvas.upperCanvasEl.style.touchAction = 'none'
 
-    function resizeCanvas() {
-      const wrapper = wrapperRef.current
-      if (!wrapper) return
+    // Paint the area around the board, then the board itself (follows zoom/pan and exports)
+    canvas.on('before:render', (opt) => {
+      const ctx = opt?.ctx ?? canvas.contextContainer
+      const v = canvas.viewportTransform
+      ctx.save()
+      ctx.fillStyle = OUTSIDE_BG
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.transform(v[0], v[1], v[2], v[3], v[4], v[5])
+      ctx.fillStyle = BOARD_BG
+      ctx.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT)
+      ctx.restore()
+    })
 
-      canvas.setDimensions({
-        width: wrapper.clientWidth,
-        height: wrapper.clientHeight
-      })
-      
+    function resizeCanvas() {
+      const { clientWidth: w, clientHeight: h } = wrapper
+      if (!w || !h) return // tab hidden: keep the last size
+      canvas.setDimensions({ width: w, height: h })
       canvas.calcOffset()
-      canvas.renderAll()
+      applyView(viewRef.current)
     }
 
     resizeCanvas()
-    
-    // Monitors real-time container layout shifts
+
+    // Monitors real-time container layout shifts (also fires when the tab is shown again)
     const resizeObserver = new ResizeObserver(() => resizeCanvas())
-    if (wrapperRef.current) resizeObserver.observe(wrapperRef.current)
-    
+    resizeObserver.observe(wrapper)
+
     window.addEventListener('resize', resizeCanvas)
-    syncBrush()
+    applyTool()
 
-    // Emit Path Serialization to Server
-    canvas.on('path:created', (e) => {
-      const currentRoomId = stateRef.current.roomId
-      if (!currentRoomId) return
-
-      socket.emit('canvas:draw', {
-        roomId: currentRoomId,
-        path: e.path.toObject()
-      })
+    // New stroke: give it an id so it can later be erased or moved, then send it
+    canvas.on('path:created', ({ path }) => {
+      path.id = randomId()
+      prepareObject(path, effectiveTool())
+      snapshotsRef.current.set(path.id, snapshotOf(path))
+      const json = toJson(path)
+      record({ type: 'add', objects: [json] })
+      socket.emit('canvas:draw', { object: json })
     })
 
-    // Broadcast Position Coordinates
-    const broadcastCursor = throttle(({ e }) => {
+    // Select tool: share the final state once a move/resize/rotate or text edit ends
+    canvas.on('object:modified', ({ target }) => {
+      if (!target?.id || !UPDATE_KEYS[target.type]) return
+      const after = snapshotOf(target)
+      const before = snapshotsRef.current.get(target.id)
+      snapshotsRef.current.set(target.id, after)
+      if (before) record({ type: 'update', id: target.id, before, after })
+      socket.emit('canvas:update', { id: target.id, props: after })
+    })
+
+    // A note left empty after editing is removed
+    canvas.on('text:editing:exited', ({ target }) => {
+      if (target && !target.text.trim()) removeObjects([target])
+    })
+
+    canvas.on('selection:created', () => setHasSelection(true))
+    canvas.on('selection:updated', () => setHasSelection(true))
+    canvas.on('selection:cleared', () => setHasSelection(false))
+
+    // Eraser: press and drag across objects to delete them
+    let erasing = false
+    const eraseAt = (target) => {
+      if (erasing && target?.id) removeObjects([target])
+    }
+
+    // Note tool: click the board to drop a note, then start typing in it
+    let pendingNote = null
+    function addNoteAt(e) {
+      const p = canvas.getPointer(e)
+      const note = new fabric.Textbox('Note', {
+        ...NOTE_STYLE,
+        left: p.x,
+        top: p.y,
+        backgroundColor: brushRef.current.color,
+      })
+      note.id = randomId()
+      prepareObject(note, 'select')
+      canvas.add(note)
+      snapshotsRef.current.set(note.id, snapshotOf(note))
+      const json = toJson(note)
+      record({ type: 'add', objects: [json] })
+      socket.emit('canvas:draw', { object: json })
+      pendingNote = note
+    }
+
+    canvas.on('mouse:down', ({ e, target }) => {
+      const tool = effectiveTool()
+      if (tool === 'note' && !target) addNoteAt(e)
+      erasing = tool === 'erase'
+      if (erasing) eraseBatchRef.current = { type: 'remove', objects: [] }
+      eraseAt(target)
+    })
+
+    canvas.on('mouse:up', () => {
+      erasing = false
+      eraseBatchRef.current = null
+      if (pendingNote) {
+        // Wait until the click is over, so fabric doesn't treat it as a click on the new note
+        const note = pendingNote
+        pendingNote = null
+        setTool('select')
+        canvas.setActiveObject(note)
+        note.enterEditing()
+        note.selectAll()
+        canvas.requestRenderAll()
+      }
+    })
+
+    // Broadcast position in board coordinates; the server attaches our name and colour
+    const broadcastCursor = throttle((e) => {
       const eventSource = e.touches ? e.touches[0] : e
       if (!eventSource) return
 
       const pointer = canvas.getPointer(eventSource)
-      const { roomId: currentRoomId, me: currentUser } = stateRef.current
-      if (!currentRoomId) return
-
-      socket.emit('cursor:move', {
-        roomId: currentRoomId,
-        x: pointer.x,
-        y: pointer.y,
-        username: currentUser?.username,
-        color: currentUser?.color || '#f5c842'
-      })
+      socket.emit('cursor:move', { x: pointer.x, y: pointer.y })
     }, 30)
 
-    canvas.on('mouse:move', broadcastCursor)
+    canvas.on('mouse:move', ({ e, target }) => {
+      eraseAt(target)
+      broadcastCursor(e)
+    })
+
+    // ── Two-finger pinch/pan. Listening in the capture phase on the wrapper lets us keep
+    //    these touches away from fabric, so a pinch never draws, erases or drops a note.
+    let gesture = null
+    const touchPoint = (e) => {
+      const rect = wrapper.getBoundingClientRect()
+      const [a, b] = e.touches
+      return {
+        dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
+        x: (a.clientX + b.clientX) / 2 - rect.left,
+        y: (a.clientY + b.clientY) / 2 - rect.top,
+      }
+    }
+    // The first finger already reached fabric; throw away whatever it started
+    const cancelFirstTouch = () => {
+      erasing = false
+      eraseBatchRef.current = null
+      pendingNote = null
+      if (canvas._isCurrentlyDrawing) {
+        canvas._isCurrentlyDrawing = false
+        canvas.freeDrawingBrush?._reset?.()
+        canvas.clearContext(canvas.contextTop)
+      }
+    }
+    function onTouchStart(e) {
+      if (e.touches.length < 2) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (!gesture) cancelFirstTouch()
+      gesture = touchPoint(e)
+    }
+    function onTouchMove(e) {
+      if (!gesture) return
+      e.preventDefault()
+      e.stopPropagation() // also while lifting fingers one by one
+      if (e.touches.length < 2) return
+      const now = touchPoint(e)
+      const w = canvas.getWidth()
+      const h = canvas.getHeight()
+      const zoomed = zoomAt(viewRef.current, now.dist / gesture.dist, now.x, now.y, w, h)
+      applyView(panBy(zoomed, now.x - gesture.x, now.y - gesture.y, w, h))
+      gesture = now
+    }
+    function onTouchEnd(e) {
+      if (gesture && e.touches.length === 0) gesture = null
+    }
+
+    // Trackpad pinch / ctrl+wheel zooms; plain scrolling pans
+    function onWheel(e) {
+      e.preventDefault()
+      const rect = wrapper.getBoundingClientRect()
+      const w = canvas.getWidth()
+      const h = canvas.getHeight()
+      if (e.ctrlKey || e.metaKey) {
+        applyView(zoomAt(viewRef.current, Math.exp(-e.deltaY * 0.01), e.clientX - rect.left, e.clientY - rect.top, w, h))
+      } else {
+        applyView(panBy(viewRef.current, -e.deltaX, -e.deltaY, w, h))
+      }
+    }
+
+    const captureOpts = { capture: true, passive: false }
+    wrapper.addEventListener('touchstart', onTouchStart, captureOpts)
+    wrapper.addEventListener('touchmove', onTouchMove, captureOpts)
+    wrapper.addEventListener('touchend', onTouchEnd, true)
+    wrapper.addEventListener('touchcancel', onTouchEnd, true)
+    wrapper.addEventListener('wheel', onWheel, { passive: false })
 
     return () => {
       window.removeEventListener('resize', resizeCanvas)
+      wrapper.removeEventListener('touchstart', onTouchStart, captureOpts)
+      wrapper.removeEventListener('touchmove', onTouchMove, captureOpts)
+      wrapper.removeEventListener('touchend', onTouchEnd, true)
+      wrapper.removeEventListener('touchcancel', onTouchEnd, true)
+      wrapper.removeEventListener('wheel', onWheel)
       resizeObserver.disconnect()
-      canvas.off('path:created')
-      canvas.off('mouse:move')
+      canvas.off()
       canvas.dispose()
+      fabricRef.current = null
     }
-  }, [])
+  }, [applyTool, applyView, removeObjects, record])
 
+  // Delete / Backspace removes the selected object (not while typing, or on another tab)
   useEffect(() => {
-    syncBrush()
-  }, [syncBrush])
+    function onKeyDown(e) {
+      if (isTyping(e.target) || !wrapperRef.current?.offsetParent) return
+
+      // Ctrl/Cmd+Z undo; Ctrl/Cmd+Shift+Z or Ctrl+Y redo
+      const mod = e.ctrlKey || e.metaKey
+      const key = e.key.toLowerCase()
+      if (mod && (key === 'z' || key === 'y')) {
+        e.preventDefault()
+        if (key === 'y' || e.shiftKey) redo()
+        else undo()
+        return
+      }
+
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return
+      const active = fabricRef.current?.getActiveObject()
+      if (brushRef.current.tool !== 'select' || !active || active.isEditing) return
+      e.preventDefault()
+      removeObjects([active])
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [removeObjects, undo, redo])
 
   // ─────────────────────────────
   // Socket Synchronization Handlers
   // ─────────────────────────────
   useEffect(() => {
-    function handleRemoteDraw({ path }) {
-      const canvas = fabricRef.current
-      if (!canvas || !path) return
-
-      fabric.util.enlivenObjects([path], (objects) => {
-        if (!objects) return
-        objects.forEach((obj) => {
-          obj.set({ selectable: false, evented: false })
-          canvas.add(obj)
-        })
-        canvas.requestRenderAll()
-      })
+    function addRemoteObjects(list) {
+      addFromJson(list, { broadcast: false })
     }
 
-    function handleRemoteClear() {
+    function resetBoard() {
       const canvas = fabricRef.current
       if (!canvas) return
       canvas.clear()
-      canvas.setBackgroundColor('#1c1c1f', () => canvas.requestRenderAll())
+      canvas.requestRenderAll()
     }
 
-    function handleRemoteCursor({ username, x, y, color }) {
-      if (!username || username === stateRef.current.me?.username) return
-      setCursors((prev) => ({
-        ...prev,
-        [username]: { x, y, color }
-      }))
+    function handleRemoteDraw({ object }) {
+      if (object) addRemoteObjects([object])
     }
 
+    function handleRemoteAdd({ objects }) {
+      if (Array.isArray(objects)) addRemoteObjects(objects)
+    }
+
+    // Full drawing from the server: on join, on request, or after a rejected change
+    function handleState({ history, full, throttled, locked } = {}) {
+      resetBoard()
+      snapshotsRef.current.clear()
+      addRemoteObjects(Array.isArray(history) ? history : [])
+      setNotice(
+        locked ? 'The owner has locked the board.'
+          : throttled ? 'Slow down a little, you’re drawing faster than the board allows.'
+          : full ? 'The board is full. Clear it or erase something to keep drawing.'
+          : ''
+      )
+    }
+
+    function handleRemoteClear() {
+      resetBoard()
+      setNotice('')
+    }
+
+    function handleRemoteRemove({ ids } = {}) {
+      const canvas = fabricRef.current
+      if (!canvas || !Array.isArray(ids)) return
+      const objects = findById(ids)
+      if (objects.includes(canvas.getActiveObject())) canvas.discardActiveObject()
+      objects.forEach((obj) => canvas.remove(obj))
+      canvas.requestRenderAll()
+      setNotice('')
+    }
+
+    function handleRemoteUpdate({ id, props } = {}) {
+      const canvas = fabricRef.current
+      const [obj] = findById([id])
+      if (!canvas || !obj || !props || obj.isEditing) return // don't yank text from under the typist
+      obj.set(props)
+      obj.setCoords()
+      snapshotsRef.current.set(id, snapshotOf(obj))
+      canvas.requestRenderAll()
+    }
+
+    function handleRemoteCursor({ id, username, x, y, color }) {
+      if (!id) return
+      setCursors((prev) => ({ ...prev, [id]: { x, y, username, color } }))
+    }
+
+    function handleCursorLeave({ id }) {
+      setCursors((prev) => {
+        if (!(id in prev)) return prev
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+    }
+
+    socket.on('canvas:state', handleState)
     socket.on('canvas:draw', handleRemoteDraw)
+    socket.on('canvas:add', handleRemoteAdd)
     socket.on('canvas:clear', handleRemoteClear)
+    socket.on('canvas:remove', handleRemoteRemove)
+    socket.on('canvas:update', handleRemoteUpdate)
     socket.on('cursor:move', handleRemoteCursor)
+    socket.on('cursor:leave', handleCursorLeave)
+
+    // The server also sends the drawing on join; this covers mounting after joining
+    socket.emit('canvas:requestState')
 
     return () => {
+      socket.off('canvas:state', handleState)
       socket.off('canvas:draw', handleRemoteDraw)
+      socket.off('canvas:add', handleRemoteAdd)
       socket.off('canvas:clear', handleRemoteClear)
+      socket.off('canvas:remove', handleRemoteRemove)
+      socket.off('canvas:update', handleRemoteUpdate)
       socket.off('cursor:move', handleRemoteCursor)
+      socket.off('cursor:leave', handleCursorLeave)
     }
-  }, [])
+  }, [roomId, addFromJson, findById])
+
+  // A different room starts with fresh undo history
+  useEffect(() => {
+    undoRef.current = []
+    redoRef.current = []
+    syncUndoState()
+  }, [roomId, syncUndoState])
 
   // ─────────────────────────────
   // Interactive UI Commands
   // ─────────────────────────────
   function clearCanvas() {
     const canvas = fabricRef.current
-    if (!canvas) return
-    canvas.clear()
-    canvas.setBackgroundColor('#1c1c1f', () => canvas.requestRenderAll())
-    socket.emit('canvas:clear', { roomId })
+    if (!canvas || !canvas.getObjects().length) return
+    if (!window.confirm('Clear the board for everyone in the room? You can undo this.')) return
+    record({ type: 'clear', objects: canvas.getObjects().map(toJson) })
+    clearAll()
+  }
+
+  function deleteSelected() {
+    removeObjects([fabricRef.current?.getActiveObject()])
+  }
+
+  function pickColor(c) {
+    setColor(c)
+    if (tool !== 'note') setTool('draw')
   }
 
   function downloadCanvas() {
     const canvas = fabricRef.current
     if (!canvas) return
-    const dataUrl = canvas.toDataURL({ format: 'png', quality: 1 })
+    // Export the whole board at full resolution, whatever the current zoom/pan
+    const saved = canvas.viewportTransform
+    canvas.discardActiveObject()
+    canvas.viewportTransform = [1, 0, 0, 1, 0, 0]
+    const dataUrl = canvas.toDataURL({ format: 'png', left: 0, top: 0, width: BOARD_WIDTH, height: BOARD_HEIGHT })
+    canvas.viewportTransform = saved
+    canvas.requestRenderAll()
+
     const link = document.createElement('a')
     link.download = `syncspace-${roomId}.png`
     link.href = dataUrl
     link.click()
   }
 
-  function toolBtn(t, icon) {
-    const active = tool === t
+  const iconBtn = (active) => ({
+    width: '32px',
+    height: '32px',
+    borderRadius: '8px',
+    border: 'none',
+    cursor: 'pointer',
+    flexShrink: 0,
+    color: '#f0ede8',
+    background: active ? 'rgba(245,200,66,0.18)' : 'transparent',
+    outline: active ? '1px solid rgba(245,200,66,0.45)' : 'none'
+  })
+
+  function toolBtn(t, icon, label) {
+    const active = tool === t && !readOnly
     return (
-      <button
-        onClick={() => setTool(t)}
-        style={{
-          width: '32px',
-          height: '32px',
-          borderRadius: '8px',
-          border: 'none',
-          cursor: 'pointer',
-          background: active ? 'rgba(245,200,66,0.18)' : 'transparent',
-          outline: active ? '1px solid rgba(245,200,66,0.45)' : 'none'
-        }}
-      >
+      <button onClick={() => setTool(t)} disabled={readOnly} title={label} aria-label={label} aria-pressed={active} style={{ ...iconBtn(active), opacity: readOnly ? 0.4 : 1 }}>
         {icon}
       </button>
     )
   }
 
+  const divider = <div style={{ width: '1px', height: '20px', background: 'rgba(255,255,255,0.1)', flexShrink: 0 }} />
+
   return (
-    /* RESTORED CONTAINER BOUNDS: Explicit height setting ensures layout matches original constraints */
-    <div style={{ position: 'relative', width: '100%', height: '80vh', background: '#1c1c1f', overflow: 'hidden' }}>
-      
+    <div style={{ position: 'relative', width: '100%', height: '100%', background: OUTSIDE_BG, overflow: 'hidden' }}>
+
       {/* Toolbar layout container */}
       <div style={{ position: 'absolute', top: '12px', left: '50%', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 10px', borderRadius: '14px', background: 'rgba(14,14,15,0.92)', border: '1px solid rgba(255,255,255,0.08)', backdropFilter: 'blur(12px)', zIndex: 20, maxWidth: '90%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-        {toolBtn('draw', '✏️')}
-        {toolBtn('erase', '⬜')}
-        {toolBtn('select', '↖')}
+        {toolBtn('draw', '✏️', 'Draw')}
+        {toolBtn('note', '🗒️', 'Sticky note: click the board to add one')}
+        {toolBtn('erase', '🧽', 'Eraser: drag over strokes and notes to remove them')}
+        {toolBtn('select', '↖', 'Select: move, resize or rotate; double-click a note to edit')}
+        {readOnly && (
+          <span role="status" style={{ fontSize: '11px', color: '#f5c842', whiteSpace: 'nowrap', padding: '0 4px', flexShrink: 0 }}>
+            🔒 Locked by the owner
+          </span>
+        )}
+        {tool === 'select' && hasSelection && !readOnly && (
+          <button onClick={deleteSelected} title="Delete selected" aria-label="Delete selected" style={{ ...iconBtn(false), background: 'rgba(245,132,90,0.15)' }}>
+            🗑
+          </button>
+        )}
 
-        <div style={{ width: '1px', height: '20px', background: 'rgba(255,255,255,0.1)', flexShrink: 0 }} />
+        {divider}
 
         {COLORS.map((c) => (
           <button
             key={c}
-            onClick={() => {
-              setColor(c)
-              setTool('draw')
-            }}
+            onClick={() => pickColor(c)}
+            aria-label={`Colour ${c}`}
             style={{
               width: '18px',
               height: '18px',
@@ -261,12 +728,13 @@ export default function Canvas({ roomId }) {
           />
         ))}
 
-        <div style={{ width: '1px', height: '20px', background: 'rgba(255,255,255,0.1)', flexShrink: 0 }} />
+        {divider}
 
         {BRUSH_SIZES.map((size) => (
           <button
             key={size}
             onClick={() => setBrushSize(size)}
+            aria-label={`Brush size ${size}`}
             style={{
               width: '28px',
               height: '28px',
@@ -281,9 +749,24 @@ export default function Canvas({ roomId }) {
           </button>
         ))}
 
-        <div style={{ width: '1px', height: '20px', background: 'rgba(255,255,255,0.1)', flexShrink: 0 }} />
+        {divider}
 
-        <button onClick={clearCanvas} style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid rgba(245,132,90,0.3)', background: 'rgba(245,132,90,0.1)', color: '#f5845a', cursor: 'pointer', flexShrink: 0 }}>
+        <button onClick={undo} disabled={readOnly || !undoState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo" style={{ ...iconBtn(false), opacity: readOnly || !undoState.canUndo ? 0.35 : 1 }}>↶</button>
+        <button onClick={redo} disabled={readOnly || !undoState.canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo" style={{ ...iconBtn(false), opacity: readOnly || !undoState.canRedo ? 0.35 : 1 }}>↷</button>
+
+        {divider}
+
+        <button onClick={() => zoomBy(1 / ZOOM_STEP)} title="Zoom out" aria-label="Zoom out" style={iconBtn(false)}>−</button>
+        <button onClick={() => zoomBy(ZOOM_STEP)} title="Zoom in (or pinch / ctrl+scroll)" aria-label="Zoom in" style={iconBtn(false)}>+</button>
+        {view.zoom > 1 && (
+          <button onClick={() => applyView(DEFAULT_VIEW)} title="Fit the whole board" aria-label="Fit the whole board" style={{ ...iconBtn(false), width: 'auto', padding: '0 8px', fontSize: '11px' }}>
+            Fit
+          </button>
+        )}
+
+        {divider}
+
+        <button onClick={clearCanvas} disabled={readOnly} style={{ opacity: readOnly ? 0.4 : 1,  padding: '4px 10px', borderRadius: '6px', border: '1px solid rgba(245,132,90,0.3)', background: 'rgba(245,132,90,0.1)', color: '#f5845a', cursor: 'pointer', flexShrink: 0 }}>
           Clear
         </button>
 
@@ -292,30 +775,39 @@ export default function Canvas({ roomId }) {
         </button>
       </div>
 
-      {/* Render Realtime User Cursors */}
-      {Object.entries(cursors).map(([username, cursor]) => (
-        <div
-          key={username}
-          style={{
-            position: 'absolute',
-            left: 0,
-            top: 0,
-            transform: `translate3d(${cursor.x}px, ${cursor.y}px, 0)`,
-            pointerEvents: 'none',
-            zIndex: 15,
-            willChange: 'transform'
-          }}
-        >
-          <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: cursor.color || '#fff', border: '2px solid white' }} />
-          <div style={{ marginTop: '4px', background: cursor.color || '#fff', color: '#000', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', whiteSpace: 'nowrap' }}>
-            {username}
-          </div>
+      {notice && (
+        <div style={{ position: 'absolute', bottom: '12px', left: '50%', transform: 'translateX(-50%)', zIndex: 20, padding: '6px 12px', borderRadius: '8px', background: 'rgba(245,132,90,0.15)', border: '1px solid rgba(245,132,90,0.3)', color: '#f5845a', fontSize: '12px', whiteSpace: 'nowrap' }}>
+          {notice}
         </div>
-      ))}
+      )}
 
-      {/* Mounting Node Wrapper */}
-      <div ref={wrapperRef} style={{ width: '100%', height: '100%' }}>
-        <canvas ref={canvasRef} />
+      {/* Board: the canvas fills this area; zoom/pan happen inside it */}
+      <div ref={wrapperRef} style={{ position: 'absolute', inset: 0 }}>
+        {/* Fabric re-parents the <canvas>, so it gets a host element of its own */}
+        <div>
+          <canvas ref={canvasRef} />
+        </div>
+
+        {/* Render Realtime User Cursors */}
+        <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 15 }}>
+          {Object.entries(cursors).map(([id, cursor]) => (
+            <div
+              key={id}
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                transform: `translate3d(${cursor.x * view.scale + view.x}px, ${cursor.y * view.scale + view.y}px, 0)`,
+                willChange: 'transform'
+              }}
+            >
+              <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: cursor.color || '#fff', border: '2px solid white' }} />
+              <div style={{ marginTop: '4px', background: cursor.color || '#fff', color: '#000', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', whiteSpace: 'nowrap' }}>
+                {cursor.username}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   )
